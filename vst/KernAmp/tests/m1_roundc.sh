@@ -63,6 +63,11 @@ switch) # rig changes into the running engine at small buffers (6505 #2 <-> Valu
 series) # N instances in series without / with the DSP thread (C4)
   ./b/dsp_pipeline_test | tail -1
   for nb in ${SERIES:-2x512 4x512 6x512 8x512 4x128 6x128}; do al 600 ./b/series_bench "$FW/Segments" "$FW" "$R1" ${nb%x*} ${nb#*x} 10 2>&1 | tail -4; done ;;
+plug)   # the App and the VST3 compile (no install; m1_ui.sh installs)
+  NIB=b/KernAmp-macOS-MainMenu.nib; INST="$HOME/Applications/KernAmp.app"
+  [ -e "$NIB" ] || { cp -R "$INST/Contents/Resources/KernAmp-macOS-MainMenu.nib" "$NIB" && touch "$NIB"; }
+  P=$(make -C b help | grep -oE "KernAmp-(app|vst3)" | sort -u | tr '\n' ' ')
+  make -C b -j8 $P > build_plug.log 2>&1 && echo "plug-in built: $P" || { grep -E "error" build_plug.log | head -20; echo PLUG BUILD FAILED; } ;;
 multi)  # series / parallel instances (multi_e2e)
   mkwav in4.wav; ts multi; al 600 ./b/multi_e2e "$FW/Segments" "$FW" "$R1" "$(rigof "Sold S+L+O crunch")" in4.wav 4 2>&1 | tail -15 ;;
 e2e)
