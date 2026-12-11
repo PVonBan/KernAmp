@@ -913,6 +913,7 @@ void KemperCore::setOutputLookahead(size_t n) {
 }
 size_t KemperCore::outputLookahead() const { return m_impl->cfg.outputLookahead; }
 uint64_t KemperCore::staleCodeRecompiles() const { return m_impl->dsp.getJit().getStaleCodeCount(); }
+uint64_t KemperCore::jitBlocksCreated() const { return m_impl->dsp.getJit().getBlocksCreated(); }
 
 KemperClockInfo KemperCore::clockInfo() const {
     const auto& c = m_impl->pX.getEsaiClock();

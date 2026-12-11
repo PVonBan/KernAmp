@@ -223,6 +223,7 @@ public:
     uint64_t instructionCounter() const;
     // JIT blocks recompiled because their code in shared RAM had been rewritten (JitConfig::guardBridgedCode)
     uint64_t staleCodeRecompiles() const;
+    uint64_t jitBlocksCreated() const;   // measurement: JIT blocks generated since boot (round C)
     KemperClockInfo clockInfo() const;
 
     // Register snapshot for diagnostics / ENDREGS

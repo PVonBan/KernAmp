@@ -55,6 +55,9 @@ namespace dsp56k
 		bool hasStaleCode() const { return m_runtimeData.m_staleCodePc != g_pcInvalid; }
 		void handleStaleCode();
 		uint64_t getStaleCodeCount() const { return m_staleCodeCount; }
+		// fork (KernAmp, round C, measurement): blocks generated so far
+		uint64_t getBlocksCreated() const { return m_blocksCreated; }
+		void countBlockCreated() { ++m_blocksCreated; }
 
 		void run(TWord _pc) noexcept;
 		void runCheckPMemWrite(TWord _pc) noexcept;
@@ -116,6 +119,7 @@ namespace dsp56k
 		void moveLoopEnd(TWord _begin, TWord _end);
 
 		uint64_t m_staleCodeCount = 0;
+		uint64_t m_blocksCreated = 0;
 		DSP& m_dsp;
 		JitTrampoline m_trampoline;
 
