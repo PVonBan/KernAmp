@@ -1960,7 +1960,7 @@ int main(int argc, char** argv) {
     if (list.size() >= 3) {
       // coming out of PERFORM the browser rig is selected again after the debounce: wait for a file rig before the edit
       for (int i = 0; i < 100 && e.Settings().rigPath.rfind("perf:", 0) == 0; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); e.Idle(0); }
-      if (e.Settings().rigPath.rfind("perf:", 0) == 0) { e.SelectRig(list[0], false); settle(); }
+      e.SelectRig(list[0], false); settle();   // a known file rig of the firmware to start from
       for (int i = 0; i < 60 && e.GetStatus() != RackEngine::kReady; ++i) { R.render(1); e.Idle(0); }
       const std::string a = e.Settings().rigPath;
       std::string b, c2;
