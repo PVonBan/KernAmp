@@ -1973,6 +1973,7 @@ int main(int argc, char** argv) {
       check(!e.RigBackNames(5).empty(), "rig history: names listed for the menu");
       e.RigBack(1); settle();
       check(e.Settings().rigPath == b && e.RigForwardCount() >= 1, "rig history: back goes to the previous rig", name(e.Settings().rigPath));
+      { std::string nm; for (const auto& s2 : e.RigBackNames(4)) nm += s2 + " | "; std::printf("  [info] rig history before the step to A: %s\n", nm.c_str()); }
       e.RigBack(1); settle();
       const size_t editsNow = e.Model().Edits().size();
       for (int i = 0; i < 60 && e.GetStatus() != RackEngine::kReady; ++i) { R.render(1); e.Idle(0); }
