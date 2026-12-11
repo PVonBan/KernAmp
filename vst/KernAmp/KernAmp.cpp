@@ -2140,6 +2140,8 @@ void KernAmp::DumpUiTestState(const std::string& name)
     const kernamp::DspInfo di = mRack.GetDspInfo();
     o << "live " << di.lookahead << " mismatches " << di.lookaheadMismatches << " load " << di.load << "\n";
     o << "latency " << GetLatency() << " reported to the host (host rate " << mHostSampleRate << ")\n";
+    o << "dspthread " << (GetParam(kDspThread)->Bool() ? 1 : 0) << " ready " << (mPipeReady.load() ? 1 : 0) << " in use " << (mPipeInUse ? 1 : 0)
+      << " adds " << mPipeLatency.load() << " frames\n";   // round C
   }
   o << "lcd.home " << L.home << "\nlcd.message " << L.message << "\nlcd.title " << L.title << "\nlcd.subtitle " << L.subtitle
     << "\nlcd.info " << L.info1 << " | " << L.info2 << "\n";

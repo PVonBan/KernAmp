@@ -108,7 +108,13 @@ struct KemperCore::Impl {
     // round C: blocks compiled within a second of a live rig change are compiled without the JIT optimizer (see sendSysEx)
     size_t lightUntil = 0;           // frame the optimizer comes back on (0 = on)
     bool lightCompile = true;        // KemperCoreConfig::jitLightCompileOnRigChange, KERNAMP_LIGHTCHANGE
-    void setOptimizer(bool on) { auto c = dsp.getJit().getConfig(); if (c.enableOptimizer != on) { c.enableOptimizer = on; dsp.getJit().setConfig(c); } }             // cycles the spin instruction's JIT block adds per pass (measured once, -1 = not yet)
+    void setOptimizer(bool on) {
+        static const uint32_t lightMax = [] { const char* e = std::getenv("KERNAMP_LIGHTMAXBLOCK"); return e && *e ? (uint32_t)atoi(e) : 0u; }();   // measurement
+        auto c = dsp.getJit().getConfig();
+        c.enableOptimizer = on;
+        if (lightMax) c.maxInstructionsPerBlock = on ? 0 : lightMax;
+        dsp.getJit().setConfig(c);
+    }             // cycles the spin instruction's JIT block adds per pass (measured once, -1 = not yet)
     std::unordered_map<uint32_t, uint64_t> pcHist;
     bool pcHistOn = [] { const char* e = std::getenv("KERNAMP_PCHIST"); return e && *e == '1'; }();
 

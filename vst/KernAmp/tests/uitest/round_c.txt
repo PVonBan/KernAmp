@@ -1,0 +1,14 @@
+# KernAmp UI test, round C (2026-12-11): the DSP thread option (status bar menu, host parameter "DSP Thread").
+# Expected: latency 193 (44.1 kHz) -> 193 + the host block size with the DSP thread on -> 193 again; the output keeps
+# playing in all three dumps (the test input loops through the engine).
+waitready
+wait 1500
+dump d00_thread_off
+statusmenu
+pick DSP on its own thread
+wait 2500
+dump d01_thread_on
+statusmenu
+pick DSP on its own thread
+wait 2500
+dump d02_thread_off_again
