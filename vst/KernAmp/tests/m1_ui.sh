@@ -44,8 +44,10 @@ for i in range(r):
 w = wave.open("in.wav", "wb"); w.setnchannels(1); w.setsampwidth(3); w.setframerate(r)
 w.writeframes(b"".join(struct.pack("<i", x)[:3] for x in d)); w.close()
 PY
+CFG="$HOME/Library/Application Support/KernAmp/config.json"; cp "$CFG" "$W/config.before.json"   # the driver writes the rig / IR / library choices into the owner config: put it back after
 mkdir -p ui; sed "s#@SCRATCH@#$S#g" src/vst/KernAmp/tests/uitest/$SCR > ui/script.txt
 bash src/vst/KernAmp/tests/uitest/run.sh "$APP/Contents/MacOS/KernAmp" "$W/ui/script.txt" "$W/in.wav"
+cp "$W/config.before.json" "$CFG" && echo "owner config.json restored"
 echo "--- app.log"; head -20 ui/app.log
 echo "--- dumps"
 ls ui | head -60
