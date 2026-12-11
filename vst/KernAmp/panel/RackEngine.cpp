@@ -447,10 +447,6 @@ void RackEngine::warm() {
   const DspConfigInfo dc = GetDspConfig();
   cfg.entry = dc.entry;               // the standard fast-boot shortcut
   cfg.spinSkip = {dc.spinSkip};       // firmware 14.2.x idle loop (806 used 0x89f -- do not mix)
-  {   // the TFS-still-set half of the same wait (KemperCoreConfig::spinSkipSet); KERNAMP_SPINSKIPSET=0 turns it off for a comparison
-    static const bool off = [] { const char* e = std::getenv("KERNAMP_SPINSKIPSET"); return e && *e == '0'; }();
-    if (!off) cfg.spinSkipSet = {dc.spinSkip - 2};
-  }
   // JIT from frame 8000, not 2 (2026-11-18): around frame 2800-4600 the firmware's boot-time linker
   // patches code in the shared RAM through X writes, which the JIT does not track, so code it compiled
   // before the patch ran stale and every rig came out ~1.1 dB off the interpreter. From frame 8000 the
