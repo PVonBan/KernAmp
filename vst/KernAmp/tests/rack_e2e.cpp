@@ -16,6 +16,7 @@
 // the last value the ring delivered for that NRPN, and the engine must be ready.
 #include "KemperCore.h"
 #include "panel/PerfBank.h"
+#include "panel/ClickMenus.h"
 #include "panel/Kipr.h"
 #include "panel/RackEngine.h"
 
@@ -388,7 +389,63 @@ int main(int argc, char** argv) {
   RackSettings s{argv[1], argv[2], argv[3]};
   if (rewarmOnly) {
     rewarmChecks(s, R.input);
-    printf("== %d passed, %d failed\n", g_pass, g_fail);
+    // ROUND D (2026-12-11): rig history (UNDO / REDO across rig changes), the click menus' content and their actions
+  {
+    e.SetMode(2);
+    e.Idle(0);
+    const auto list = e.BrowseList();
+    auto name = [](const std::string& p) { return p.substr(p.find_last_of('/') + 1); };
+    auto settle = [&] { for (int i = 0; i < 6; ++i) e.Idle(0); };
+    if (list.size() >= 3) {
+      const std::string a = e.Settings().rigPath;
+      std::string b, c2;
+      for (const auto& p : list) if (p != a) { if (b.empty()) b = p; else if (c2.empty()) { c2 = p; break; } }
+      e.HandleKnob(RackKnob::Gain, 0.77);   // an unsaved edit on rig A
+      e.Flush([](int, int) { return true; });
+      const size_t editsA = e.Model().Edits().size();
+      e.SelectRig(b, false); settle();
+      e.SelectRig(c2, false); settle();
+      check(e.Settings().rigPath == c2 && e.RigBackCount() >= 2, "rig history: two changes recorded",
+            "back " + std::to_string(e.RigBackCount()) + ", now " + name(e.Settings().rigPath));
+      check(!e.RigBackNames(5).empty(), "rig history: names listed for the menu");
+      e.RigBack(1); settle();
+      check(e.Settings().rigPath == b && e.RigForwardCount() >= 1, "rig history: back goes to the previous rig", name(e.Settings().rigPath));
+      e.RigBack(1); settle();
+      check(e.Settings().rigPath == a && e.Model().Edits().size() >= editsA && editsA > 0,
+            "rig history: back to rig A brings its unsaved edit back", std::to_string(e.Model().Edits().size()) + " edits (had " + std::to_string(editsA) + ")");
+      e.RigForward(2); settle();
+      check(e.Settings().rigPath == c2, "rig history: forward 2 returns to the last rig", name(e.Settings().rigPath));
+      e.RigBack(1); settle();
+      e.SelectRig(a, false); settle();   // a new change from inside the history drops the forward list
+      check(e.RigForwardCount() == 0, "rig history: a new rig change clears the forward list");
+      check(!e.RigBack(0) && e.RigBackCount() <= 30, "rig history: bounded, a zero step does nothing");
+    } else check(false, "rig history needs at least three rigs in the browse list");
+
+    // the menus: what the click menus list, and that choosing an entry acts
+    {
+      const auto morph = BuildMorphMenu(e);
+      check(!morph.empty() && FindMenuItem(morph, "Key mode") != nullptr && FindMenuItem(morph, "Position") != nullptr, "Morph menu: key, position, key mode", MenuToText(morph).substr(0, 120));
+      if (const MenuItem* t = FindMenuItem(morph, "Toggle: each press switches")) {
+        t->action();
+        check(!e.MorphMomentary(), "Morph menu: key mode Toggle is taken");
+        if (const MenuItem* h = FindMenuItem(BuildMorphMenu(e), "Held: morph while the key is down")) h->action();
+        check(e.MorphMomentary(), "Morph menu: key mode Held is taken");
+      } else check(false, "Morph menu: key mode entries present");
+      for (int i = 0; i < 4; ++i) {
+        const auto fx = BuildEffectButtonMenu(e, i);
+        check(!fx.empty() && FindMenuItem(fx, "Press effect button") != nullptr && FindMenuItem(fx, "Assignment page") != nullptr,
+              std::string("effect button ") + std::to_string(i + 1) + " menu: press, summary, assignment page");
+      }
+      for (RackButton b : {RackButton::Input, RackButton::Output, RackButton::System, RackButton::Quick}) {
+        const auto pg = BuildPagesMenu(e, b);
+        check(!pg.empty(), "pages menu has entries", std::to_string((int)b));
+      }
+      const auto hist = BuildRigHistoryItems(e);
+      check(!hist.empty() && FindMenuItem(hist, "Back to") != nullptr, "rig history items for the UNDO menu");
+    }
+  }
+
+  printf("== %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
   }
 
