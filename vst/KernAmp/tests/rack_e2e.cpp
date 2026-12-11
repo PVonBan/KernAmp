@@ -568,6 +568,19 @@ int main(int argc, char** argv) {
     check(sent(nSel) == 1 && r.first < -30, "TUNER mode: DSP tuner selected, output muted by the DSP", "rms " + fmtd(r.first) + " dB");
     check(L.mode == 1 && L.tunerValid && L.tunerNote == "A" && L.tunerOctave == 2 && std::fabs(L.tunerCents) < 3,
           "tuner reads a 110 Hz sine as A2", L.tunerNote + std::to_string(L.tunerOctave) + " " + fmtd(L.tunerCents) + " ct, " + fmtd(L.tunerHz) + " Hz");
+    {   // round B: the cents from the DSP's own tuner (Global/Tuner/Tune over SHI); 113.2 Hz = A2 + 49.6 cents, 108.1 = A2 - 30
+      const bool rep = R.dspReports;
+      R.dspReports = true;
+      for (double hz : {108.1, 110.0}) {
+        for (size_t i = 0; i < R.input.size(); ++i) R.input[i] = (int32_t)(0.25 * 8388607.0 * std::sin(2 * M_PI * hz * (double)i / 44100.0));
+        for (int k = 0; k < 3; ++k) { R.render(1); e.Idle(0); }
+        const double want = 1200.0 * std::log2(hz / 110.0);
+        check(e.DspTune() >= 0 && L.tunerValid && L.tunerNote == "A" && std::fabs(L.tunerCents - want) < 3,
+              "round B: tuner cents from the DSP (" + fmtd(hz) + " Hz)", "Tune " + std::to_string(e.DspTune()) + " -> " + fmtd(L.tunerCents) +
+              " ct (" + fmtd(want) + " expected)");
+      }
+      R.dspReports = rep;
+    }
     R.input = loop;
     r = act(R, [&] { e.SetMode(2); });
     check(sent(nSel) == 0 && r.first > 30 && L.mode == 2, "BROWSER mode: tuner off, sound back", "rms " + fmtd(r.first) + " dB");

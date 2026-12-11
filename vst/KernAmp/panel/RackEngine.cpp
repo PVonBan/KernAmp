@@ -1035,8 +1035,17 @@ void RackEngine::updateTuner() {
   }
   static const char* const kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
   if (valid) {
-    const double midi = 69 + 12 * std::log2(f0 / 440.0);
-    const int m = (int)std::lround(midi);
+    double midi = 69 + 12 * std::log2(f0 / 440.0);
+    int m = (int)std::lround(midi);
+    // The cents come from the DSP's own tuner when it reports (round B, 2026-12-11; the device shows that reading): it gives
+    // the deviation from the nearest note only, so the note and octave stay this detector's -- taken as the note the DSP's
+    // deviation points to, so the two agree at the +-50 cent edge
+    if (m_dspTune >= 0 && now - m_dspTuneAt < std::chrono::milliseconds(300)) {
+      const double cents = std::max(-50.0, std::min(50.0, (m_dspTune - 8192) / 163.84));
+      m = (int)std::lround(midi - cents / 100.0);
+      midi = m + cents / 100.0;
+      f0 = 440.0 * std::pow(2.0, (midi - 69) / 12.0);
+    }
     m_panel.SetTuner(true, kNames[((m % 12) + 12) % 12], m / 12 - 1, (float)((midi - m) * 100.0), (float)f0);
   } else {
     m_panel.SetTuner(false, "", 0, 0, 0);
@@ -2553,6 +2562,11 @@ void RackEngine::onDspValue(int id, int v) {
     m_beatScan = on;
     m_panel.Receive(id, v, false);
     m_redraw = true;
+    return;
+  }
+  if (id == 15953) {   // Global/Tuner/Tune: the DSP's tuner deviation (updateTuner uses it)
+    m_dspTune = v;
+    m_dspTuneAt = std::chrono::steady_clock::now();
     return;
   }
   if (id == 15914) {   // System/LooperState, reported when it changes (and with the looper keys' LEDs, 15904..15913)

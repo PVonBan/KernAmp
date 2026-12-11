@@ -593,6 +593,14 @@ class RackEngine {
   bool m_forceReload = false;    // Idle reloads m_pendingRig even if it is the loaded path
 
   void updateTuner();
+  // the DSP's own tuner reading (round B): Global/Tuner/Tune (15953, ProfMIDI unit ledlevels_dsp_block), reported over SHI
+  // about 30 times a second while the tuner is selected; 8192 = in tune, 163.84 per cent (+-50 cents full scale; measured
+  // 2026-12-11 on the M1: 435 / 440 / 445 Hz -> 4935 / 8183 / 11386)
+  int m_dspTune = -1;
+ public:
+  int DspTune() const { return m_dspTune; }   // the last Global/Tuner/Tune the DSP reported (-1: none)
+ private:
+  std::chrono::steady_clock::time_point m_dspTuneAt;
   static constexpr uint32_t kTunerBuf = 16384;   // power of two
   std::array<float, kTunerBuf> m_tunerBuf{};
   std::atomic<uint32_t> m_tunerW{0};

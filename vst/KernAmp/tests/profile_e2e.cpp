@@ -119,6 +119,12 @@ static std::string profileOnce(const RackSettings& s, double lpfHz, const char* 
   for (int bank : {0x11, 0x21, 0x31, 0x41}) n524 += blobs.count(bank) && blobs.at(bank).size() == 524 && blobs.at(bank)[0] == 3;
   check(n524 == 4, std::string(name) + ": four 524-byte v3 blobs (0x11 0x21 0x31 0x41)", std::to_string(n524) + " of 4");
   check(!e.Model().Edits().empty(), std::string(name) + ": the profile's amp parameters are rig edits", std::to_string(e.Model().Edits().size()));
+  // measurement (round B, KERNAMP_DSPLOG=1): the device-level values the DSP reported during the profiling (>= 16000),
+  // e.g. the HAL gain requests (16320 ...), with how often and in which range
+  for (const auto& kv : e.DspReports())
+    if (kv.first >= 16000)
+      printf("  dsp report %5d %-36s n %4d first %5d last %5d min %5d max %5d\n", kv.first, e.ParamPath(kv.first).c_str(), kv.second.count,
+             kv.second.first, kv.second.last, kv.second.lo, kv.second.hi);
   // STORE -> Store New Rig
   std::string path;
   check(e.StoreRig(true, &path) && !path.empty(), std::string(name) + ": stored as a new rig", path);
