@@ -30,8 +30,11 @@ enum class Module : int {
 };
 
 struct LedState {
-  uint32_t rgb = 0;     // display colour (0xRRGGBB); meaningful when on
-  bool on = false;
+  uint32_t rgb = 0;     // display colour (0xRRGGBB): the effect type's; meaningful when loaded
+  bool on = false;      // the module is switched on (and its section is not bypassed): the key's white light, the LCD chain box
+  // an effect is in the slot: the colour LED above the key is lit, whether the module is on or off (2026-12-11, the manual:
+  // "the color LEDs stay always on in order to indicate the effect type, even if the module is switched off")
+  bool loaded = false;
 };
 
 struct LcdState {
@@ -118,6 +121,13 @@ class PanelModel {
   // TYPE knob: the open stomp slot's effect type, one step through `types` (the firmware's type list,
   // in order); an empty slot gets switched on with its first effect. False if no stomp slot is open.
   bool StepType(int dir, const std::vector<std::pair<int, std::string>>& types);
+  // Same for a chosen slot (the module-key menu, 2026-12-11): sets slot `m`'s effect type to `type` (0 = empty) without
+  // opening its page; the new effect starts from its default settings, an empty slot gets switched on.
+  bool SetSlotType(Module m, int type);
+  // Switches module `m` on or off without opening its page (stomp slots with an effect, AMP, EQ, CAB). False if it has no switch.
+  bool ToggleModuleOn(Module m);
+  bool ModuleHasSwitch(Module m) const;
+  int SlotType(Module m) const { return TypeOf(m); }   // effect type id in a stomp slot, 0 if empty
   Module OpenModule() const { return m_open; }
 
   // A module's parameters (its ProfMIDI unit: a stomp slot, amp, EQ, cabinet, input), as NRPNs in

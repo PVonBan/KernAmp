@@ -973,8 +973,357 @@ void KernAmp::KnobReset(kernamp::RackKnob k)
 
 void KernAmp::ButtonPressed(kernamp::RackButton b)
 {
+  using B = kernamp::RackButton;
+  // 2026-12-11 (owner): a click on an effect or stack module key opens a menu for that slot (pick its effect type,
+  // switch it on / off, open its page) instead of only opening the page. Only in Browse mode on the rig page / an
+  // edit page with no dialog; the keys behave as before for the effect-button assignment page and in other modes.
+  const bool slotKey = b == B::StompA || b == B::StompB || b == B::StompC || b == B::StompD || b == B::X || b == B::Mod ||
+                       b == B::Delay || b == B::Reverb || b == B::Amp || b == B::Eq || b == B::Cab;
+  // soft keys 1 / 2 on the rig page are the filter / sort tabs: a menu of every choice instead of one step per press
+  if ((b == B::Soft1 || b == B::Soft2) && mPanelMode == 2 && mRack.HaveRig()) {
+    const kernamp::LcdState& L = mRack.Model().State().lcd;
+    if (L.home && !L.dialog && L.softIcon[b == B::Soft1 ? 0 : 1] == (b == B::Soft1 ? 1 : 2)) { ShowFilterSortMenu(b == B::Soft2); return; }
+  }
+  if (slotKey && mPanelMode == 2 && mRack.HaveRig() && !mRack.Model().State().lcd.dialog && !mRack.Model().State().lcd.profiling) {
+    ShowModuleMenu(b);
+    return;
+  }
   mRack.HandleButton(b);
   FlushPanelWrites();
+}
+
+// 2026-12-11 (owner: click the rig name and pick a rig from a menu). The list is the browser's: the folder shown in the
+// library view with the rig page's filter and sort (BrowseList), the loaded rig checked. A long list is split into
+// submenus by first letter (a flat 363-item menu does not fit a screen). A choice loads like BROWSE / the library view
+// (SelectRig); "Rig Manager..." at the end opens the library view.
+void KernAmp::RigNameClicked(float x, float y)
+{
+  IGraphics* g = GetUI();
+  if (!g) return;
+  mRigMenuPaths = mRack.BrowseList();
+  const std::string cur = mRack.Settings().rigPath;
+  IPopupMenu* subMenusRecent = nullptr;
+  mRigMenu.Clear();
+  auto nameOf = [&](const std::string& p) {
+    const std::string n = mRack.Info(p).name;
+    if (!n.empty()) return n;
+    const size_t s = p.find_last_of("/\\");
+    return s == std::string::npos ? p : p.substr(s + 1);
+  };
+  auto item = [&](size_t i) {
+    return new IPopupMenu::Item(nameOf(mRigMenuPaths[i]).c_str(),
+                                mRigMenuPaths[i] == cur ? IPopupMenu::Item::kChecked : IPopupMenu::Item::kNoFlags, (int)i);
+  };
+  const size_t nList = mRigMenuPaths.size();
+  for (const std::string& rp : mRecentRigs)   // recent rigs first: appended to the path list so their tags index it
+  {
+    if (rp == cur) continue;
+    mRigMenuPaths.push_back(rp);
+  }
+  if (mRigMenuPaths.size() > nList)
+  {
+    auto* recent = new IPopupMenu("Recent");
+    for (size_t i = nList; i < mRigMenuPaths.size(); ++i) recent->AddItem(item(i));
+    mRigMenu.AddItem("Recent", recent);
+    mRigMenu.AddSeparator();
+    subMenusRecent = recent;
+  }
+  std::vector<IPopupMenu*> subMenus;   // owned by mRigMenu; each needs the choice function too (iPlug2 calls the menu the item is in)
+  if (nList <= 40) {
+    for (size_t i = 0; i < nList; ++i) mRigMenu.AddItem(item(i));
+  } else {
+    // sorted by name: one submenu per first letter; any other sort: blocks of 30 in list order (letters would repeat)
+    const bool byName = mRack.RigSort() / 2 == 0;
+    std::string key;
+    IPopupMenu* sub = nullptr;
+    for (size_t i = 0; i < nList; ++i) {
+      std::string k;
+      if (byName) {
+        const std::string n = nameOf(mRigMenuPaths[i]);
+        k = n.empty() ? "#" : std::string(1, (char)std::toupper((unsigned char)n[0]));
+        if (!std::isalpha((unsigned char)k[0])) k = "#";
+      } else {
+        k = std::to_string(i / 30 * 30 + 1) + "-" + std::to_string(std::min(nList, i / 30 * 30 + 30));
+      }
+      if (!sub || k != key) {
+        key = k;
+        sub = new IPopupMenu(key.c_str());
+        mRigMenu.AddItem(key.c_str(), sub);
+        subMenus.push_back(sub);
+      }
+      sub->AddItem(item(i));
+    }
+  }
+  mRigMenu.AddSeparator();
+  mRigMenu.AddItem(new IPopupMenu::Item("Rig Manager...", IPopupMenu::Item::kNoFlags, 100000));
+  auto choose = [this](IPopupMenu* menu) {
+    const IPopupMenu::Item* it = menu->GetChosenItem();
+    if (!it) return;
+    const int t = it->GetTag();
+    if (t == 100000) { ToggleRigManager(); return; }
+    if (t >= 0 && (size_t)t < mRigMenuPaths.size()) mRack.SelectRig(mRigMenuPaths[(size_t)t], false);
+  };
+  mRigMenu.SetFunction(choose);
+  for (IPopupMenu* m : subMenus) m->SetFunction(choose);
+  if (subMenusRecent) subMenusRecent->SetFunction(choose);
+  IControl* panelCtrl = g->GetControlWithTag(kCtrlPanel);
+  if (panelCtrl) g->CreatePopupMenu(*panelCtrl, mRigMenu, x, y);
+}
+
+void KernAmp::ShowModuleMenu(kernamp::RackButton b)
+{
+  using B = kernamp::RackButton;
+  using M = kernamp::Module;
+  IGraphics* g = GetUI();
+  IControl* panelCtrl = g ? g->GetControlWithTag(kCtrlPanel) : nullptr;
+  if (!panelCtrl) return;
+  const M m = b == B::StompA ? M::StompA : b == B::StompB ? M::StompB : b == B::StompC ? M::StompC : b == B::StompD ? M::StompD
+            : b == B::X ? M::X : b == B::Mod ? M::Mod : b == B::Delay ? M::Delay : b == B::Reverb ? M::Reverb
+            : b == B::Amp ? M::Amp : b == B::Eq ? M::Eq : M::Cab;
+  kernamp::PanelModel& pm = mRack.Model();
+  const bool stomp = pm.ModuleHasSwitch(m) || (m != M::Amp && m != M::Eq && m != M::Cab);
+  enum { kEdit = 1, kOnOff = 2, kLibrary = 3, kTypeBase = 1000 };
+  mModuleMenu.Clear();
+  mModuleMenu.AddItem(new IPopupMenu::Item("Edit...", IPopupMenu::Item::kNoFlags, kEdit));
+  if (pm.ModuleHasSwitch(m)) {
+    const bool on = pm.State().moduleLed[(size_t)m].on;
+    mModuleMenu.AddItem(new IPopupMenu::Item("On", on ? IPopupMenu::Item::kChecked : IPopupMenu::Item::kNoFlags, kOnOff));
+  }
+  mRigMenuPaths.clear();
+  if (m == M::Amp || m == M::Cab) {
+    mModuleMenu.AddSeparator();
+    mModuleMenu.AddItem(new IPopupMenu::Item(m == M::Amp ? "Choose Amp from Rig Manager..." : "Choose Cabinet from Rig Manager...",
+                                             IPopupMenu::Item::kNoFlags, kLibrary));
+  }
+  std::vector<IPopupMenu*> subMenus;
+  if (stomp && m != M::Amp && m != M::Eq && m != M::Cab) {
+    // the firmware's type list; the DLY / REV slots only take their own kinds (ids 145-166 / 177-193, from the effect
+    // parameter ranges), everything else takes any type. An empty list (no firmware data) leaves just Edit / On.
+    std::vector<std::pair<int, std::string>> types;
+    if (const auto* all = mRack.Firmware().listEntries("ClassicTypes")) {
+      for (const auto& t : *all) {
+        const bool dly = t.first >= 145 && t.first <= 166, rev = t.first >= 177 && t.first <= 193;
+        if (t.first == 0 || (m == M::Delay ? dly : m == M::Reverb ? rev : true)) types.push_back(t);
+      }
+      if (types.size() <= 1) types = *all;
+    }
+    const int cur = pm.SlotType(m);
+    if (!types.empty()) mModuleMenu.AddSeparator();
+    for (const auto& t : types) {
+      const char* label = t.first == 0 ? "(empty)" : t.second.c_str();
+      mModuleMenu.AddItem(new IPopupMenu::Item(label, t.first == cur ? IPopupMenu::Item::kChecked : IPopupMenu::Item::kNoFlags,
+                                               kTypeBase + t.first));
+    }
+  }
+  auto choose = [this, m, b](IPopupMenu* menu) {
+    const IPopupMenu::Item* it = menu->GetChosenItem();
+    if (!it) return;
+    const int t = it->GetTag();
+    if (t == kEdit) mRack.HandleButton(b);
+    else if (t == kOnOff) mRack.Model().ToggleModuleOn(m);
+    else if (t == kLibrary) ToggleRigManager();
+    else if (t >= kTypeBase) mRack.Model().SetSlotType(m, t - kTypeBase);
+    FlushPanelWrites();
+    RedrawPanel();
+  };
+  mModuleMenu.SetFunction(choose);
+  float x, y;
+  g->GetMouseDownPoint(x, y);
+  g->CreatePopupMenu(*panelCtrl, mModuleMenu, x, y);
+}
+
+void KernAmp::AddMenuEntries(IPopupMenu& menu, const std::vector<MenuEntry>& entries, std::vector<IPopupMenu*>& subs)
+{
+  for (const MenuEntry& e : entries)
+  {
+    if (e.separatorBefore) menu.AddSeparator();
+    if (!e.sub.empty())
+    {
+      auto* sub = new IPopupMenu(e.label.c_str());
+      subs.push_back(sub);
+      AddMenuEntries(*sub, e.sub, subs);
+      menu.AddItem(e.label.c_str(), sub);
+      continue;
+    }
+    int flags = e.checked ? IPopupMenu::Item::kChecked : IPopupMenu::Item::kNoFlags;
+    if (!e.action) flags |= IPopupMenu::Item::kDisabled;
+    mMenuActions.push_back(e.action);
+    menu.AddItem(new IPopupMenu::Item(e.label.c_str(), flags, (int)mMenuActions.size() - 1));
+  }
+}
+
+void KernAmp::ShowActionMenu(const std::vector<MenuEntry>& entries, float x, float y)
+{
+  IGraphics* g = GetUI();
+  IControl* panelCtrl = g ? g->GetControlWithTag(kCtrlPanel) : nullptr;
+  if (!panelCtrl || entries.empty()) return;
+  mMenuActions.clear();
+  mActionMenu.Clear();
+  std::vector<IPopupMenu*> subs;
+  AddMenuEntries(mActionMenu, entries, subs);
+  auto choose = [this](IPopupMenu* menu) {
+    const IPopupMenu::Item* it = menu->GetChosenItem();
+    if (!it) return;
+    const int t = it->GetTag();
+    if (t < 0 || (size_t)t >= mMenuActions.size() || !mMenuActions[(size_t)t]) return;
+    auto act = mMenuActions[(size_t)t];
+    act();
+    FlushPanelWrites();
+    RedrawPanel();
+  };
+  mActionMenu.SetFunction(choose);
+  for (IPopupMenu* s : subs) s->SetFunction(choose);
+  g->CreatePopupMenu(*panelCtrl, mActionMenu, x, y);
+}
+
+// the rig page's two tabs (soft keys 1 and 2): every filter / sort the firmware lists, the current one ticked
+void KernAmp::ShowFilterSortMenu(bool sort)
+{
+  const auto* l = mRack.Firmware().listEntries(sort ? "SortList" : "FilterList");
+  if (!l) return;
+  std::vector<MenuEntry> m;
+  for (const auto& e : *l)
+  {
+    if (!sort && !kernamp::RackEngine::FilterSupported(e.first)) continue;
+    MenuEntry me;
+    me.label = e.second;
+    me.checked = (sort ? mRack.RigSort() : mRack.RigFilter()) == e.first;
+    const int code = e.first;
+    me.action = [this, sort, code] { if (sort) mRack.SetRigSort(code); else mRack.SetRigFilter(code); };
+    m.push_back(me);
+  }
+  float x, y;
+  GetUI()->GetMouseDownPoint(x, y);
+  ShowActionMenu(m, x, y);
+}
+
+// 2026-12-11 (owner: more of the knob / key functions as click menus): the MODE knob, the LCD's signal-chain boxes,
+// the TYPE and BROWSE knobs, and right-click on TAP (tempo, host tempo sync, looper).
+void KernAmp::MenuRequested(kernamp::RackMenu what, int arg, float x, float y)
+{
+  using R = kernamp::RackMenu;
+  using B = kernamp::RackButton;
+  using M = kernamp::Module;
+  static const B kChain[9] = {B::StompA, B::StompB, B::StompC, B::StompD, B::Amp, B::X, B::Mod, B::Delay, B::Reverb};
+  switch (what)
+  {
+    case R::Mode:
+    {
+      static const char* kNames[5] = {"Off", "Tuner", "Browser", "Perform", "Profiler"};
+      std::vector<MenuEntry> m;
+      for (int i = 0; i < 5; ++i)
+      {
+        MenuEntry e; e.label = kNames[i]; e.checked = mPanelMode == i;
+        e.action = [this, i] { SetMode(i); };
+        m.push_back(e);
+      }
+      ShowActionMenu(m, x, y);
+      break;
+    }
+    case R::Chain:
+      if (arg >= 0 && arg < 9) ShowModuleMenu(kChain[arg]);
+      break;
+    case R::TypeKnob:
+    {
+      static const M kMods[8] = {M::StompA, M::StompB, M::StompC, M::StompD, M::X, M::Mod, M::Delay, M::Reverb};
+      static const B kBtns[8] = {B::StompA, B::StompB, B::StompC, B::StompD, B::X, B::Mod, B::Delay, B::Reverb};
+      const M open = mRack.Model().OpenModule();
+      for (int i = 0; i < 8; ++i) if (open == kMods[i]) { ShowModuleMenu(kBtns[i]); break; }
+      break;
+    }
+    case R::BrowseKnob:
+      if (mPanelMode == 2 && mRack.HaveRig()) RigNameClicked(x, y);
+      else if (mPanelMode == 3) ShowPerformMenu(x, y);
+      break;
+    case R::Store:
+    {
+      std::vector<MenuEntry> m;
+      if (mRack.CanStore())
+      {
+        MenuEntry a; a.label = "Replace the rig file (old one goes to Trash)"; a.action = [this] { mRack.StoreRig(false); };
+        MenuEntry b; b.label = "Store as new rig"; b.action = [this] { mRack.StoreRig(true); };
+        MenuEntry c; c.label = "Take a snapshot"; c.action = [this] { mRack.StoreSnapshot(); };
+        m = {a, b, c};
+      }
+      else if (mRack.CanStoreSlot())
+      {
+        MenuEntry a; a.label = "Store into this performance slot"; a.action = [this] { mRack.StoreSlot(); };
+        m = {a};
+      }
+      else { MenuEntry a; a.label = "Nothing to store"; m = {a}; }
+      ShowActionMenu(m, x, y);
+      break;
+    }
+    case R::Undo:
+    {
+      kernamp::PanelModel& pm = mRack.Model();
+      MenuEntry u; u.label = "Undo"; if (pm.CanUndo()) u.action = [this] { mRack.HandleButton(B::Undo); };
+      MenuEntry r; r.label = "Redo"; if (pm.CanRedo()) r.action = [this] { mRack.HandleButton(B::Redo); };
+      MenuEntry all; all.label = "Undo every change"; all.separatorBefore = true;
+      if (pm.CanUndo()) all.action = [this] { for (int i = 0; i < 500 && mRack.Model().CanUndo(); ++i) mRack.Model().Undo(); };
+      ShowActionMenu({u, r, all}, x, y);
+      break;
+    }
+    case R::Knob:
+    {
+      const auto k = (kernamp::RackKnob)arg;
+      MenuEntry reset; reset.label = "Reset to the rig's value"; reset.action = [this, k] { mRack.ResetKnob(k); };
+      ShowActionMenu({reset}, x, y);
+      break;
+    }
+    case R::Tap:
+    {
+      std::vector<MenuEntry> m;
+      MenuEntry tap; tap.label = "Tap tempo"; tap.action = [this] { mRack.HandleButton(B::Tap); };
+      m.push_back(tap);
+      MenuEntry sync; sync.label = "Follow host tempo"; sync.checked = GetParam(kTempoSync)->Bool();
+      sync.action = [this] {
+        const double v = GetParam(kTempoSync)->Bool() ? 0.0 : 1.0;
+        GetParam(kTempoSync)->Set(v);
+        SendParameterValueFromUI(kTempoSync, v);
+        mRack.SetFollowHostTempo(v != 0.0);
+      };
+      m.push_back(sync);
+      MenuEntry loop; loop.label = "Looper"; loop.separatorBefore = true;
+      MenuEntry rec; rec.label = "Record / Play / Overdub"; rec.action = [this] { mRack.HandleMidiCC(81, 127); mRack.HandleMidiCC(81, 0); };   // a short press (held > 0.5 s = long press)
+      MenuEntry stop; stop.label = "Stop"; stop.action = [this] { mRack.HandleMidiCC(82, 127); mRack.HandleMidiCC(82, 0); };
+      loop.sub = {rec, stop};
+      m.push_back(loop);
+      ShowActionMenu(m, x, y);
+      break;
+    }
+  }
+}
+
+// BROWSE in PERFORM mode: the 125 performances (five-slot submenus, blocks of 25)
+void KernAmp::ShowPerformMenu(float x, float y)
+{
+  const auto& lib = mRack.Performances();
+  std::vector<MenuEntry> top;
+  for (size_t block = 0; block < lib.size(); block += 25)
+  {
+    MenuEntry bm;
+    bm.label = std::to_string(block + 1) + "-" + std::to_string(std::min(lib.size(), block + 25));
+    for (size_t i = block; i < std::min(lib.size(), block + 25); ++i)
+    {
+      const auto& p = lib.at(i);
+      MenuEntry pe;
+      pe.label = std::to_string(i + 1) + "  " + (p.name.empty() ? "(unnamed)" : p.name);
+      pe.checked = (int)i == mRack.PerformanceIndex();
+      for (int s = 0; s < 5; ++s)
+      {
+        MenuEntry se;
+        se.label = std::to_string(s + 1) + "  " + (p.slots[(size_t)s].name.empty() ? "(empty)" : p.slots[(size_t)s].name);
+        se.checked = pe.checked && s == mRack.SlotIndex();
+        const int pi = (int)i;
+        se.action = [this, pi, s] { mRack.SelectPerformance(pi, s); };
+        pe.sub.push_back(se);
+      }
+      bm.sub.push_back(pe);
+    }
+    top.push_back(bm);
+  }
+  ShowActionMenu(top, x, y);
 }
 
 void KernAmp::UpdateStatusText()
@@ -1119,6 +1468,19 @@ void KernAmp::OnActivate(bool active)
 
 void KernAmp::OnIdle()
 {
+  {   // recent rigs for the rig menu (real files only)
+    const std::string& cur = mRack.Settings().rigPath;
+    if (cur != mRecentSeen)
+    {
+      mRecentSeen = cur;
+      if (kernamp::RackEngine::IsFilePath(cur))
+      {
+        mRecentRigs.erase(std::remove(mRecentRigs.begin(), mRecentRigs.end(), cur), mRecentRigs.end());
+        mRecentRigs.insert(mRecentRigs.begin(), cur);
+        if (mRecentRigs.size() > 8) mRecentRigs.resize(8);
+      }
+    }
+  }
   mSender.TransmitData(*this);   // push analyzer data + run the FFT (main thread)
 #if IPLUG_EDITOR
   EnforceIrCabinet();

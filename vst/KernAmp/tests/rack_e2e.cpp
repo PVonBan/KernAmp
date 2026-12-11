@@ -837,8 +837,19 @@ int main(int argc, char** argv) {
   e.HandleButton(RackButton::Exit);
   check(!lit(RackButton::Exit) && !lit(RackButton::OnOff) && !lit(RackButton::PageLeft) && !lit(RackButton::PageRight),
         "rig page: EXIT, ON/OFF, PAGE keys dark");
-  check(lit(RackButton::Amp) && lit(RackButton::StompA) && lit(RackButton::RigRight) && !lit(RackButton::Lock),
-        "rig page: module and RIG keys lit, unwired LOCK dark");
+  check(lit(RackButton::Amp) && lit(RackButton::RigRight) && !lit(RackButton::Lock),
+        "rig page: AMP and RIG keys lit, unwired LOCK dark");
+  {   // 2026-12-11: an effect module's key shows on / off; its colour LED shows the type whether on or off (manual)
+    bool ok = true;
+    const std::pair<RackButton, Module> km[] = {{RackButton::StompA, Module::StompA}, {RackButton::StompB, Module::StompB},
+        {RackButton::StompC, Module::StompC}, {RackButton::StompD, Module::StompD}, {RackButton::X, Module::X},
+        {RackButton::Mod, Module::Mod}, {RackButton::Delay, Module::Delay}, {RackButton::Reverb, Module::Reverb}};
+    for (const auto& k : km) {
+      const LedState& ls = e.Model().State().moduleLed[(size_t)k.second];
+      ok = ok && lit(k.first) == ls.on && (!ls.on || ls.loaded);
+    }
+    check(ok, "effect module keys lit exactly when the module is on; on implies the colour LED is lit");
+  }
 
   // TAP: flashes at the rig tempo; four taps 400 ms apart set 150 bpm (the rig is at 120) (Patch/Tempo, 1/64 bpm)
   {

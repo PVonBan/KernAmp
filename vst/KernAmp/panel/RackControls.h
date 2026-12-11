@@ -20,6 +20,18 @@ enum class RackButton : int {
   PageLeft, PageRight, Tap, RigUp, RigDown, RigLeft, RigRight, Count
 };
 
+// Click menus the panel asks the plug-in for (2026-12-11, owner: things reachable only by knob / key can be picked from a menu).
+enum class RackMenu : int {
+  Mode,        // the MODE knob
+  Chain,       // a box of the signal chain on the LCD; arg 0..8 = A B C D, amp, X, MOD, DLY, REV
+  TypeKnob,    // the TYPE knob: the open slot's effect types
+  BrowseKnob,  // the BROWSE knob: the rig list
+  Tap,         // right-click on TAP: tempo, host sync, looper
+  Store,       // right-click on STORE: replace / store new / snapshot
+  Undo,        // right-click on UNDO or REDO
+  Knob         // right-click on a value knob; arg = RackKnob
+};
+
 // What the panel needs from the plugin. UI thread only.
 class RackHost {
  public:
@@ -34,6 +46,10 @@ class RackHost {
   virtual float ButtonLight(RackButton b) const = 0;
   virtual int Mode() const = 0;                            // 0 off,1 tuner,2 browser,3 perform,4 profiler
   virtual void SetMode(int mode) = 0;
+  // A click on the rig name on the LCD (2026-12-11, owner): the plug-in opens a menu of the browser's rigs at the
+  // mouse position. Default: nothing (the headless tests have no menu).
+  virtual void RigNameClicked(float /*screenX*/, float /*screenY*/) {}
+  virtual void MenuRequested(RackMenu /*what*/, int /*arg*/, float /*screenX*/, float /*screenY*/) {}
 };
 
 }  // namespace kernamp

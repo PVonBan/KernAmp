@@ -123,9 +123,12 @@ uint32_t green(float sat, float light) {   // HSL, hue kGreenHue
 // PWM-dimmed lights (owner's request 2026-11-19: "the lights and the LCD flicker a little, like PWM
 // dimming, so it feels like hardware"). Each light group (ring / module LEDs, key backlights, LCD
 // backlight) runs on its own PWM, which a camera / the eye sees as a slow beat plus a little jitter;
-// `k` is the brightness factor, 1 - depth .. 1. KERNAMP_NO_FLICKER=1 turns it off.
+// `k` is the brightness factor, 1 - depth .. 1.
+// 2026-12-11 (owner: "the front of the interface seems to pulse ... make sure what happens with the lights is what
+// the manual says"): the manual describes no pulsing -- the lights are steady except TAP (beat), the input / tuner
+// LEDs and the Morph / Looper indications -- so the flicker is OFF by default now; KERNAMP_FLICKER=1 turns it on.
 bool flickerOn() {
-  static const bool on = [] { const char* e = std::getenv("KERNAMP_NO_FLICKER"); return !(e && *e && *e != '0'); }();
+  static const bool on = [] { const char* e = std::getenv("KERNAMP_FLICKER"); return e && *e && *e != '0'; }();
   return on;
 }
 float pwm(int group, int idx) {
@@ -420,7 +423,7 @@ void RackPanel::DrawPanel(IGraphics& g) {
   const PanelState& st = mHost->Panel();
   for (const auto& l : kLeds) {
     const LedState& ls = st.moduleLed[(size_t)l.m];
-    led(vg, X(l.cx), Y(l.cy), L(4.8f), ls.on, ls.rgb, pwm(0, (int)(&l - kLeds)));
+    led(vg, X(l.cx), Y(l.cy), L(4.8f), ls.loaded, ls.rgb, pwm(0, (int)(&l - kLeds)));
   }
   // mode selector: printed scale arc with a mark per position (TUNER: three dots), then the knob
   const int mode = mHost->Mode();
@@ -785,12 +788,18 @@ int RackPanel::ModeAt(float x, float y) const {
   for (int i = 0; i < 5; ++i)
     if (std::fabs(x - X(kModes[i].lx)) <= 40 * S() && std::fabs(y - Y(kModes[i].ly)) <= 8 * S()) return i;
   const float dx = x - X(kModeCx), dy = y - Y(kModeCy), r = kModeR * S();
-  if (dx * dx + dy * dy <= r * r) return (mHost->Mode() + 1) % 5;
+  if (dx * dx + dy * dy <= r * r) return 100;   // the knob itself: a menu of the modes (OnMouseDown)
   return -1;
 }
 
 void RackPanel::OnMouseDown(float x, float y, const IMouseMod& mod) {
   mDragKnob = KnobAt(x, y);
+  if (mDragKnob >= 0 && mod.R) {   // right-click on a knob: its menu (reset ...), no turning
+    const int k = mDragKnob;
+    mDragKnob = -1;
+    mHost->MenuRequested(RackMenu::Knob, k, x, y);
+    return;
+  }
   if (mDragKnob >= 0) {
     // two presses on the same knob within 400 ms, the first one not turned: a double-click resets the parameter.
     // mDblAsSingleClick sends both as presses (the keys need that), so it is counted here.
@@ -809,7 +818,37 @@ void RackPanel::OnMouseDown(float x, float y, const IMouseMod& mod) {
     return;
   }
   mLastKnobDown = -1;
+  {   // the rig name box on the LCD home page (LcdRaster: box 3,33 .. 298,64 of the 416 x 96 screen): click = rig menu
+    const LcdState& L = mHost->Panel().lcd;
+    if (mHost->Mode() == 2 && L.home && !L.dialog && !L.noFirmware && !L.profiling && mHost->Panel().rigLoaded) {
+      const float k = kLcdW / 416.f;
+      if (x >= X(kLcdX + 3 * k) && x <= X(kLcdX + 298 * k) && y >= Y(kLcdY + 33 * k) && y <= Y(kLcdY + 64 * k)) {
+        mHost->RigNameClicked(x, y);
+        return;
+      }
+    }
+  }
+  {   // the signal chain row on the LCD home page (LcdRaster: 30-wide slots, 7 gap, the amp box takes the rest; y 17..30)
+    const LcdState& L = mHost->Panel().lcd;
+    if (mHost->Mode() == 2 && L.home && !L.dialog && !L.noFirmware && !L.profiling && mHost->Panel().rigLoaded) {
+      const float k = kLcdW / 416.f;
+      const float px = (x - X(kLcdX)) / (k * S()), py = (y - Y(kLcdY)) / (k * S());
+      if (px >= 0 && px < 416 && py >= 16 && py <= 31) {
+        const int wSlot = 30, gap = 7, wAmp = 416 - 8 * wSlot - 10 * gap;
+        int bx = 0;
+        for (int i = 0; i < 9; ++i) {
+          bx += gap;
+          const int w = i == 4 ? wAmp : wSlot;
+          if (px >= bx && px < bx + w) { mHost->MenuRequested(RackMenu::Chain, i, x, y); return; }
+          bx += w;
+        }
+      }
+    }
+  }
   const int b = ButtonAt(x, y);
+  if (b == (int)RackButton::Tap && mod.R) { mHost->MenuRequested(RackMenu::Tap, 0, x, y); return; }
+  if (b == (int)RackButton::Store && mod.R) { mHost->MenuRequested(RackMenu::Store, 0, x, y); return; }
+  if ((b == (int)RackButton::Undo || b == (int)RackButton::Redo) && mod.R) { mHost->MenuRequested(RackMenu::Undo, 0, x, y); return; }
   if (b >= 0) {
     mPressedButton = b;
     mHost->ButtonPressed((RackButton)b);
@@ -817,6 +856,7 @@ void RackPanel::OnMouseDown(float x, float y, const IMouseMod& mod) {
     return;
   }
   const int m = ModeAt(x, y);
+  if (m == 100) { mHost->MenuRequested(RackMenu::Mode, 0, x, y); return; }
   if (m >= 0) { mHost->SetMode(m); SetDirty(false); }
 }
 
@@ -837,6 +877,9 @@ void RackPanel::OnMouseDrag(float x, float y, float dX, float dY, const IMouseMo
 }
 
 void RackPanel::OnMouseUp(float x, float y, const IMouseMod& mod) {
+  // a click on TYPE / BROWSE that did not turn the knob opens the type / rig list
+  if (mDragKnob == (int)RackKnob::Type && !mKnobDragged) mHost->MenuRequested(RackMenu::TypeKnob, 0, x, y);
+  else if (mDragKnob == (int)RackKnob::Browse && !mKnobDragged) mHost->MenuRequested(RackMenu::BrowseKnob, 0, x, y);
   mDragKnob = -1;
   mPressedButton = -1;
   SetDirty(false);

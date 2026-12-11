@@ -15,6 +15,9 @@
 // this program. If not, see <https://www.gnu.org/licenses/>.
 
 #pragma once
+#include <functional>
+#include <vector>
+#include <string>
 
 #include "HostRate.h"
 #include "IPlug_include_in_plug_hdr.h"
@@ -100,6 +103,8 @@ public:
   void KnobMoved(kernamp::RackKnob k, double delta) override;
   void KnobReset(kernamp::RackKnob k) override;
   void ButtonPressed(kernamp::RackButton b) override;
+  void RigNameClicked(float x, float y) override;
+  void MenuRequested(kernamp::RackMenu what, int arg, float x, float y) override;   // the rig menu on the LCD's rig name
   void ToggleRigManager();
   void ToggleDspInfo();
   void ImportKaos(const std::string& kaosPath);   // the "Import kaos.bin..." step without the file dialog
@@ -146,6 +151,26 @@ private:
   bool ConstrainEditorResize(int& w, int& h) const override;   // keep 1400:440
 #endif
   IPopupMenu mSizeMenu;
+  IPopupMenu mRigMenu;
+  IPopupMenu mModuleMenu;
+  // A generic action menu (MenuRequested, the soft-key menus): entries carry their action; the item tag indexes mMenuActions.
+  struct MenuEntry {
+    std::string label;
+    std::function<void()> action;   // empty = disabled heading
+    bool checked = false;
+    bool separatorBefore = false;
+    std::vector<MenuEntry> sub;     // non-empty = a submenu
+  };
+  IPopupMenu mActionMenu;
+  std::vector<std::function<void()>> mMenuActions;
+  void ShowActionMenu(const std::vector<MenuEntry>& entries, float x, float y);
+  void AddMenuEntries(IPopupMenu& menu, const std::vector<MenuEntry>& entries, std::vector<IPopupMenu*>& subs);
+  void ShowFilterSortMenu(bool sort);
+  void ShowPerformMenu(float x, float y);
+  std::vector<std::string> mRecentRigs;   // most recent first, up to 8 (rig menu)
+  std::string mRecentSeen;
+  void ShowModuleMenu(kernamp::RackButton b);
+  std::vector<std::string> mRigMenuPaths;   // tag = index into this
   void UpdateStatusText();
   void ToggleRmLink();
   void UpdateRmLinkButton();

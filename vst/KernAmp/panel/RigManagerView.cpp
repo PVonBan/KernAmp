@@ -428,8 +428,17 @@ void RigManagerView::Draw(IGraphics& g) {
     if (isPending || (isCur && m_engine.GetStatus() == RackEngine::kWarming)) name += "   (loading)";
     // star column (click to toggle): bright = favourite, dim = not; the name starts after it
     const bool fav = m_engine.IsFavourite(path);
-    g.DrawText(IText(14.f, fav ? kAccent : IColor(255, 70, 74, 82), "Roboto-Regular", EAlign::Center, EVAlign::Middle),
-               "\xE2\x98\x85", IRECT(rr.L, rr.T, rr.L + kStarW, rr.B));
+    {   // 2026-12-11: drawn as a path: the star character is not in the Roboto font, so the column showed nothing
+      const float cx0 = rr.L + kStarW * 0.5f, cy0 = (rr.T + rr.B) * 0.5f, ro = 7.f, ri = 3.0f;
+      g.PathClear();
+      for (int k = 0; k < 10; ++k) {
+        const float a = -1.5707963f + (float)k * 0.62831853f, rad = (k & 1) ? ri : ro;
+        const float px = cx0 + std::cos(a) * rad, py = cy0 + std::sin(a) * rad;
+        if (k == 0) g.PathMoveTo(px, py); else g.PathLineTo(px, py);
+      }
+      g.PathClose();
+      g.PathFill(IPattern(fav ? kAccent : IColor(255, 70, 74, 82)));
+    }
     float c0 = lr.L + kStarW;
     for (int ci : vis) {
       const Col& c = kCols[ci];
@@ -989,12 +998,9 @@ void RigManagerView::handleDropped(const std::vector<const char*>& paths) {
       const auto r = m_engine.CopyRigFile(p, dest, false);
       if (r.ok) ++rigs; else { ++bad; err = r.error; }
     } else if (ext == ".wav") {
-      if (m_irMode && !m_irFolder.empty()) {   // into the folder shown
-        const fs::path dst = fs::path(m_irFolder) / fs::path(p).filename();
-        if (fs::exists(dst, ec)) { err = "already there: " + dst.filename().string(); continue; }
-        fs::copy_file(p, dst, ec);
-        if (ec) { ++bad; err = ec.message(); } else ++irs;
-      } else if (m_host.loadIr) {   // no IR folder shown: just use it
+      // 2026-12-11 (owner: choosing an impulse response must not copy it anywhere): a dropped .wav is used where it is,
+      // in the IR list as well. (It used to be copied into the IR folder shown.)
+      if (m_host.loadIr) {
         err = m_host.loadIr(p);
         if (err.empty()) ++irs;
       }
@@ -1002,7 +1008,7 @@ void RigManagerView::handleDropped(const std::vector<const char*>& paths) {
   }
   std::string note;
   if (rigs) note += std::to_string(rigs) + (rigs == 1 ? " rig" : " rigs") + " added";
-  if (irs) note += (note.empty() ? "" : ", ") + std::to_string(irs) + (m_irMode ? " IR added" : " IR loaded");
+  if (irs) note += (note.empty() ? "" : ", ") + std::to_string(irs) + " IR loaded";
   if (folders) note += (note.empty() ? "" : ", ") + std::string("IR folder added");
   if (!err.empty()) note += (note.empty() ? "" : " | ") + err;
   m_note = note.empty() ? "nothing dropped" : note;

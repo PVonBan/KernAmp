@@ -304,6 +304,15 @@ bool PanelModel::StepType(int dir, const std::vector<std::pair<int, std::string>
   const long n = (long)types.size();
   const long next = i == types.size() ? (dir > 0 ? 0 : n - 1) : (((long)i + dir) % n + n) % n;
   const int t = types[(size_t)next].first;
+  return SetSlotType(m_open, t);
+}
+
+bool PanelModel::SetSlotType(Module m, int t) {
+  const int slot = StompSlot(m);
+  if (!m_fw || !slot) return false;
+  const int nType = m_fw->nrpnFor(stompPath(slot, "Type"));
+  if (nType < 0) return false;
+  const int cur = Value(nType, 0);
   m_group = m_groupNext++;
   SetValue(nType, t);
   // the new effect starts from its default settings (the firmware's declared defaults)
@@ -317,8 +326,28 @@ bool PanelModel::StepType(int dir, const std::vector<std::pair<int, std::string>
     }
   if (cur == 0 && t != 0 && nOn >= 0) SetValue(nOn, 1);   // a new effect in an empty slot starts switched on
   m_group = 0;
-  m_page = 0;
+  if (m == m_open) m_page = 0;
   Rebuild();
+  return true;
+}
+
+bool PanelModel::ModuleHasSwitch(Module m) const {
+  if (!m_fw) return false;
+  const int slot = StompSlot(m);
+  if (slot) return TypeOf(m) != 0 && m_fw->nrpnFor(stompPath(slot, "[EnableParam]")) >= 0;
+  if (m == Module::Amp) return m_fw->nrpnFor("Stack/Amp/[EnableParam]") >= 0;
+  if (m == Module::Eq) return m_fw->nrpnFor("Stack/Tonestack/[EnableParam]") >= 0;
+  if (m == Module::Cab) return m_fw->nrpnFor("Stack/Cabinet/[EnableParam]") >= 0;
+  return false;
+}
+
+bool PanelModel::ToggleModuleOn(Module m) {
+  if (!ModuleHasSwitch(m)) return false;
+  const int slot = StompSlot(m);
+  const int n = slot ? m_fw->nrpnFor(stompPath(slot, "[EnableParam]"))
+              : m == Module::Amp ? m_fw->nrpnFor("Stack/Amp/[EnableParam]")
+              : m == Module::Eq ? m_fw->nrpnFor("Stack/Tonestack/[EnableParam]") : m_fw->nrpnFor("Stack/Cabinet/[EnableParam]");
+  SetValue(n, Value(n) ? 0 : 1);
   return true;
 }
 
@@ -373,7 +402,7 @@ void PanelModel::Rebuild() {
   const bool effectsMuted = Value(m_fw->nrpnFor("Effects/Mute"), 1) == 0;
   s.sectionMuted = {stompsMuted, stackMuted, effectsMuted};
 
-  // ---- module LEDs: stomp slots light in their effect type's colour while the slot is on ----
+  // ---- module LEDs: a stomp slot's colour LED shows its effect type whenever an effect is loaded (on or off); `on` = the module is on ----
   for (int mi = 0; mi < (int)Module::Count; ++mi) {
     const Module m = (Module)mi;
     const int slot = StompSlot(m);
@@ -382,7 +411,7 @@ void PanelModel::Rebuild() {
     const bool muted = slot <= 4 ? stompsMuted : effectsMuted;
     const bool on = !muted && type != 0 && Value(m_fw->nrpnFor(stompPath(slot, "[EnableParam]")), 0) != 0;
     const uint32_t rgb = m_fw->typeScreenColor(type);
-    s.moduleLed[(size_t)mi] = {rgb, on && rgb > 1};
+    s.moduleLed[(size_t)mi] = {rgb, on && rgb > 1, type != 0 && rgb > 1};
   }
   s.gain = Value(m_fw->nrpnFor("Stack/Amp/Gain")) / 16383.0;
 

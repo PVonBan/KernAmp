@@ -2631,9 +2631,17 @@ float RackEngine::ButtonLight(RackButton b) const {
   const LcdState& L = m_panel.State().lcd;
   const bool fw = !L.noFirmware;
   switch (b) {
-    // module keys always open their page
-    case B::Input: case B::StompA: case B::StompB: case B::StompC: case B::StompD: case B::Amp: case B::Eq:
-    case B::Cab: case B::X: case B::Mod: case B::Delay: case B::Reverb: case B::Output: case B::Rig:
+    // 2026-12-11 (manual: "the buttons of B, C and D are unlit indicating that those modules are in off-state"): the effect
+    // modules' keys show on / off; the colour LED above them (RackPanel) shows the type, on or off
+    case B::StompA: case B::StompB: case B::StompC: case B::StompD: case B::X: case B::Mod: case B::Delay: case B::Reverb: {
+      if (!fw) return 0.f;
+      const Module m = b == B::StompA ? Module::StompA : b == B::StompB ? Module::StompB : b == B::StompC ? Module::StompC
+                     : b == B::StompD ? Module::StompD : b == B::X ? Module::X : b == B::Mod ? Module::Mod
+                     : b == B::Delay ? Module::Delay : Module::Reverb;
+      return m_panel.State().moduleLed[(size_t)m].on ? 1.f : 0.f;
+    }
+    // the other module keys always open their page
+    case B::Input: case B::Amp: case B::Eq: case B::Cab: case B::Output: case B::Rig:
     case B::System: case B::Quick:
       return fw ? 1.f : 0.f;
     case B::Soft1: case B::Soft2: case B::Soft3: case B::Soft4:
