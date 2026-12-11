@@ -10,6 +10,8 @@
 //  - the output does not depend on the host block size (fixed 512 vs random 1..2048 frames, bit for bit), and the FIFO
 //    never runs dry
 //  - an impulse comes out where LatencyHostFrames() says
+//  - the latency the plug-in reports (PluginLatencyFrames, 2026-12-11): a "DSP" that delays by 193 / 129 frames (the
+//    firmware, Live mode off / on) puts an impulse within one host frame of the reported value, at every rate
 // Exit code 0 = all passed.
 #include "HostRate.h"
 
@@ -123,7 +125,56 @@ std::vector<double> runOldLinear(double rate, const std::vector<double>& x, int 
 
 }  // namespace
 
+// a DSP that delays by `d` frames at 44.1 kHz, like the firmware (193 frames; 129 in Live mode), state across blocks
+struct DelayDsp {
+  std::vector<double>* line; size_t* pos; int d;
+  void operator()(const double* in0, const double*, int k, double* o0, double* o1, double* o2) const {
+    for (int i = 0; i < k; ++i) {
+      double& slot = (*line)[*pos % (size_t)d];
+      o0[i] = slot;      // what went in d frames ago
+      slot = in0[i];
+      o1[i] = o0[i]; o2[i] = 0; ++*pos;
+    }
+  }
+};
+
+// impulse in, the peak's offset out: through the bridge when the rate needs it, straight through the delay at 44.1 kHz
+int measureDelay(double rate, int d, int block) {
+  const size_t len = (size_t)(rate * 0.2);
+  std::vector<double> x(len, 0.0), y(len, 0.0), y1(len), y2(len);
+  x[1000] = 1.0;
+  std::vector<double> line((size_t)d, 0.0);
+  size_t pos = 0;
+  DelayDsp dsp{&line, &pos, d};
+  HostRateBridge b;
+  const bool on = b.Setup(rate, kDsp, 2048);
+  for (size_t p = 0; p < len; p += (size_t)block) {
+    const int n = (int)std::min<size_t>((size_t)block, len - p);
+    if (on) b.Process(&x[p], &x[p], n, &y[p], &y1[p], &y2[p], dsp);
+    else dsp(&x[p], &x[p], n, &y[p], &y1[p], &y2[p]);
+  }
+  size_t peak = 0;
+  for (size_t i = 0; i < y.size(); ++i) if (std::fabs(y[i]) > std::fabs(y[peak])) peak = i;
+  return (int)peak - 1000;
+}
+
 int main() {
+  printf("== reported latency (PluginLatencyFrames)\n");
+  for (const double rate : {44100.0, 48000.0, 88200.0, 96000.0, 32000.0}) {
+    for (const int d : {193, 129}) {
+      HostRateBridge b;
+      const bool on = b.Setup(rate, kDsp, 2048);
+      const int reported = kernamp::PluginLatencyFrames(rate, kDsp, d, on, on ? b.LatencyHostFrames() : 0);
+      const int measured = measureDelay(rate, d, 256);
+      printf("  %6.0f Hz, DSP %d: reported %d, impulse at +%d\n", rate, d, reported, measured);
+      check(std::abs(measured - reported) <= 1, "impulse within one frame of the reported latency (frames off)",
+            (double)(measured - reported));
+    }
+  }
+  check(kernamp::PluginLatencyFrames(44100.0, kDsp, 193, false, 0) == 193, "44.1 kHz, Live off: 193", 193);
+  check(kernamp::PluginLatencyFrames(44100.0, kDsp, 129, false, 0) == 129, "44.1 kHz, Live on: 129", 129);
+  check(kernamp::PluginLatencyFrames(44100.4, kDsp, 193, false, 0) == 193, "a host rate within 1 Hz of 44.1 kHz is native", 193);
+
   {
     HostRateBridge b;
     check(!b.Setup(44100, kDsp, 512), "44.1 kHz host: no conversion", 0);

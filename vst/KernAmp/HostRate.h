@@ -53,6 +53,19 @@ class Resampler {
   size_t mNext = 0;                          // history index of the newest input the next output needs
 };
 
+// Latency the plug-in reports to the host (2026-12-11, round A): the firmware's own input -> main output delay plus the
+// host-rate conversion. dspFrames = 193 at 44.1 kHz (research/latency_probe: ESAI ring of 3 x 64-frame blocks + 1), 129
+// with Live mode's 64-frame look-ahead (RackEngine::kLiveLookahead). At another host rate the DSP delay scales by
+// hostRate / 44100 and the resampler bridge adds its own (both filters + the FIFO head start, LatencyHostFrames()); a
+// rate with no bridge (block-local linear fallback) adds nothing measurable of its own. Rounded to the nearest frame.
+inline int PluginLatencyFrames(double hostRate, double dspRate, int dspFrames, bool bridgeOn, int bridgeFrames) {
+  if (hostRate <= 0 || dspRate <= 0) return dspFrames;
+  const bool native = hostRate - dspRate < 1.0 && dspRate - hostRate < 1.0;
+  if (native) return dspFrames;
+  const double scaled = dspFrames * hostRate / dspRate;
+  return (int)(scaled + 0.5) + (bridgeOn ? bridgeFrames : 0);
+}
+
 class HostRateBridge {
  public:
   // false: the host rate needs no conversion (equal to dspRate) or no Resampler fits (see Resampler::Setup)

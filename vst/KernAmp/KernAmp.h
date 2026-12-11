@@ -199,6 +199,13 @@ private:
   double mHostSampleRate = 44100.0;
   kernamp::HostRateBridge mHostRate;
   bool mHostRateOn = false;                // mHostRate is set up for the current host rate
+  // Reported latency (UpdateLatency): the rate-dependent part is fixed in OnActivate (host thread), Live mode is read on
+  // the idle timer; the host is told on the idle timer (VST3 restartComponent belongs on the UI thread)
+  std::atomic<double> mLatHostRate{44100.0};
+  std::atomic<bool> mLatBridgeOn{false};
+  std::atomic<int> mLatBridgeFrames{0};
+  int ComputeLatency() const;
+  void UpdateLatency();
   std::vector<double> mHrIn0, mHrIn1, mHrOut0, mHrOut1, mHrOut2;   // host-rate scratch for it
   std::chrono::steady_clock::time_point mNoAudioSince{};   // UI: kWarming without an audio block since then
   double mDspFramesAccum = 0.0;          // fractional 44.1k frames carried across blocks

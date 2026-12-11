@@ -1504,6 +1504,23 @@ void KernAmp::SyncChangedParams(KemperCore& core)
   mParamsPrimed = true;
 }
 
+// ---- latency reported to the host (2026-12-11, round A) ---------------------------------------------------
+// The firmware delays the main output by 193 frames at 44.1 kHz (129 with Live mode), and another host rate adds the
+// resampler (HostRate.h). Before this it was all unreported (PLUG_LATENCY 0), so a host could not line KernAmp up with
+// other tracks. kernamp::PluginLatencyFrames has the arithmetic (tested in resampler_test, no firmware needed).
+int KernAmp::ComputeLatency() const
+{
+  const int dsp = kernamp::RackEngine::kDspLatencyFrames
+                - (GetParam(kLiveMode)->Bool() ? (int)kernamp::RackEngine::kLiveLookahead : 0);
+  return kernamp::PluginLatencyFrames(mLatHostRate.load(), kDspSampleRate, dsp, mLatBridgeOn.load(), mLatBridgeFrames.load());
+}
+
+void KernAmp::UpdateLatency()
+{
+  const int want = ComputeLatency();
+  if (want != GetLatency()) SetLatency(want);   // VST3: restartComponent(kLatencyChanged); the host re-reads it
+}
+
 #if IPLUG_DSP
 
 void KernAmp::OnActivate(bool active)
@@ -1523,6 +1540,11 @@ void KernAmp::OnActivate(bool active)
     // another host rate: the streaming resampler (starts empty: its FIFO holds the head start, see HostRate.h)
     mHostRateOn = mHostRate.Setup(mHostSampleRate, kDspSampleRate, GetBlockSize());
     for (auto* v : {&mHrIn0, &mHrIn1, &mHrOut0, &mHrOut1, &mHrOut2}) v->assign((size_t)GetBlockSize() + 8, 0.0);
+    // the latency for this rate, set before processing starts (hosts read it after activation; no restart needed here)
+    mLatHostRate.store(mHostSampleRate);
+    mLatBridgeOn.store(mHostRateOn);
+    mLatBridgeFrames.store(mHostRateOn ? mHostRate.LatencyHostFrames() : 0);
+    IPlugProcessor::SetLatency(ComputeLatency());
   }
   else
   {
@@ -1532,6 +1554,7 @@ void KernAmp::OnActivate(bool active)
 
 void KernAmp::OnIdle()
 {
+  UpdateLatency();   // Live mode switched (button, host state, automation of the stored value) -> tell the host
   {   // recent rigs for the rig menu (real files only)
     const std::string& cur = mRack.Settings().rigPath;
     if (cur != mRecentSeen)
