@@ -27,6 +27,7 @@ namespace kernamp {
 struct Config {
     std::string segDir;      // directory of seg##_<space>_<addr>_<count>w.p24 files
     std::string rigStream;   // rig: a .kipr/.krig file (converted on load, needs fwDir) or a .stream
+    std::string dspClock = "emulator";   // "emulator" (default) / "real": the DSP clock model (RackSettings::realDspClock)
     std::string model = "MK2";   // Profiler generation the ARM side behaves like: "MK1" / "MK2"
     std::string fwDir;       // the folder kaos_unpack.py wrote from YOUR update file (holds X/):
                              // panel pages, parameter numbering, effect types and LED colours

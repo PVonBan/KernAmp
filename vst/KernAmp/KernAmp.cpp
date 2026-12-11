@@ -175,6 +175,7 @@ KernAmp::KernAmp(const InstanceInfo& info)
     rs.fwDir = mConfig.fwDir;
   rs.model = mConfig.model;
     rs.model = mConfig.model;
+    rs.realDspClock = mConfig.dspClock == "real";
     rs.rigPath = mConfig.rigStream;
     mRack.SetPedalLinks(mConfig.pedalLinks);   // SYSTEM > pedal links, a device setting (config.json)
     mRack.Configure(rs);
@@ -286,8 +287,9 @@ KernAmp::KernAmp(const InstanceInfo& info)
     rigMgr->Hide(true);
     // DSP info: firmware / program / engine / registers, over the panel (DSP Info button)
     auto* dspInfo = new kernamp::DspInfoView(b.GetFromTop(kernamp::RackPanel::kH), mRack,
-      [this](const std::string& model) {   // switch MK1 / MK2: stored, engine re-warmed
-        mConfig.model = model;
+      [this](const std::string& model) {   // switch MK1 / MK2, or the DSP clock ("clock:real" / "clock:emulator"): stored, re-warmed
+        if (model.rfind("clock:", 0) == 0) mConfig.dspClock = model.substr(6);
+        else mConfig.model = model;
         kernamp::SaveConfig(mConfig);
         RequestRewarm();
       },
@@ -537,6 +539,7 @@ void KernAmp::RequestRewarm()
   rs.segDir = mConfig.segDir;
   rs.fwDir = mConfig.fwDir;
   rs.model = mConfig.model;
+  rs.realDspClock = mConfig.dspClock == "real";
   rs.rigPath = mConfig.rigStream;
   mRack.Configure(rs);       // tears the old engine down; the next audio block warms a new one
   SeedParamsFromModel(true);
@@ -727,6 +730,7 @@ int KernAmp::UnserializeState(const IByteChunk& chunk, int startPos)
       rs.segDir = mConfig.segDir;
       rs.fwDir = mConfig.fwDir;
       rs.model = mConfig.model;
+      rs.realDspClock = mConfig.dspClock == "real";
       rs.rigPath = path;
       mRack.Configure(rs);
       SeedParamsFromModel(false);

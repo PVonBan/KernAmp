@@ -176,6 +176,8 @@ bool LoadConfig(Config& cfg)
     if (found) cfg.fwDir = v;
     v = FindStringField(json, "model", found);
     if (found && (v == "MK1" || v == "MK2")) cfg.model = v;
+    v = FindStringField(json, "dspClock", found);
+    if (found && (v == "emulator" || v == "real")) cfg.dspClock = v;
     v = FindStringField(json, "uiScale", found);
     if (found && !v.empty()) cfg.uiScale = v;
     v = FindStringField(json, "pedalLinks", found);
@@ -208,6 +210,7 @@ bool SaveConfig(const Config& cfg)
       << "  \"rigStream\": \"" << JsonEscape(cfg.rigStream) << "\",\n"
       << "  \"fwDir\": \"" << JsonEscape(cfg.fwDir) << "\",\n"
       << "  \"model\": \"" << JsonEscape(cfg.model) << "\",\n"
+      << "  \"dspClock\": \"" << JsonEscape(cfg.dspClock) << "\",\n"
       << "  \"uiScale\": \"" << JsonEscape(cfg.uiScale) << "\",\n"
       << "  \"pedalLinks\": \"" << JsonEscape(cfg.pedalLinks) << "\",\n"
       << "  \"favouriteRigs\": \"" << JsonEscape(cfg.favouriteRigs) << "\",\n"

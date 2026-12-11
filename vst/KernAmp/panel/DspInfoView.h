@@ -36,6 +36,7 @@ class DspInfoView : public iplug::igraphics::IControl {
   struct Seg { std::string name; size_t words = 0; std::string md5; };
   iplug::igraphics::IRECT closeRect() const;
   iplug::igraphics::IRECT modelRect() const;
+  iplug::igraphics::IRECT clockRect() const;   // the DSP clock row, under the model row
 
   RackEngine& m_engine;
   std::function<void(const std::string&)> m_onModel;

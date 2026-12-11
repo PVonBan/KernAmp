@@ -70,6 +70,7 @@ DspInfoView::DspInfoView(const IRECT& bounds, RackEngine& engine, std::function<
     : IControl(bounds), m_engine(engine), m_onModel(std::move(onModel)), m_onClose(std::move(onClose)) {}
 
 IRECT DspInfoView::closeRect() const { return IRECT(mRECT.R - kPad - 26, mRECT.T + 9, mRECT.R - kPad, mRECT.T + 35); }
+IRECT DspInfoView::clockRect() const { return modelRect().GetVShifted(kRow + 6); }
 IRECT DspInfoView::modelRect() const { return IRECT(mRECT.L + kPad + 70, mRECT.T + kHeadH + 22, mRECT.L + kPad + 230, mRECT.T + kHeadH + 22 + kRow + 4); }
 
 void DspInfoView::Open() {
@@ -130,6 +131,15 @@ void DspInfoView::Draw(IGraphics& g) {
     const std::string model = m_engine.Settings().model;
     g.DrawText(IText(12.f, kAccent, "Roboto-Regular", EAlign::Near, EVAlign::Middle),
                ("Profiler " + model + "   (click: " + (model == "MK2" ? "MK1" : "MK2") + ")").c_str(), mr.GetHPadded(-6.f));
+    y += kRow + 6;
+  }
+  {   // the DSP clock model (round B): click to switch, the engine re-warms
+    const IRECT cr = clockRect();
+    g.FillRoundRect(IColor(255, 40, 43, 49), cr, 4.f);
+    g.DrawText(lab, "DSP clock", IRECT(x, y, x + 78, y + kRow));
+    const bool real = m_engine.Settings().realDspClock;
+    g.DrawText(IText(12.f, kAccent, "Roboto-Regular", EAlign::Near, EVAlign::Middle),
+               real ? "Profiler 245.7 MHz  (click: emulator)" : "emulator 199.7 MHz  (click: Profiler)", cr.GetHPadded(-6.f));
     y += kRow + 6;
   }
   line(x, y, "OS", fw.loaded() ? get("Version.Number") : "-");
@@ -218,6 +228,7 @@ void DspInfoView::Draw(IGraphics& g) {
 void DspInfoView::OnMouseDown(float x, float y, const IMouseMod& mod) {
   if (closeRect().Contains(x, y)) { Hide(true); if (m_onClose) m_onClose(); return; }
   if (modelRect().Contains(x, y) && m_onModel) m_onModel(m_engine.Settings().model == "MK2" ? "MK1" : "MK2");
+  if (clockRect().Contains(x, y) && m_onModel) m_onModel(m_engine.Settings().realDspClock ? "clock:emulator" : "clock:real");
 }
 
 bool DspInfoView::OnKeyDown(float x, float y, const IKeyPress& key) {

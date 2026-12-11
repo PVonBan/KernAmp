@@ -228,7 +228,7 @@ bool RackEngine::ChangeRig(const RackSettings& s) {
   // profile tables (X/Y:$4FA40.., the cabinet FIR at Y:$3E98) stayed the old rig's.
   auto rebuild = [&] { Configure(s); return false; };
   if (!m_liveOk || !m_ready.load(std::memory_order_acquire) || !m_isOwner.load(std::memory_order_acquire)) return rebuild();
-  if (s.segDir != m_settings.segDir || s.fwDir != m_settings.fwDir || s.model != m_settings.model) return rebuild();
+  if (s.segDir != m_settings.segDir || s.fwDir != m_settings.fwDir || s.model != m_settings.model || s.realDspClock != m_settings.realDspClock) return rebuild();
   int slot = -1;
   for (int i = 0; i < kRigSlots && slot < 0; ++i)
     if (!m_rigSlotBusy[i].load(std::memory_order_acquire)) slot = i;   // freed by the audio thread
@@ -470,7 +470,7 @@ void RackEngine::warm() {
   cfg.outputLookahead = 0;
   // the DSP clock model (KemperCoreConfig::realDspClock, round B): off unless KERNAMP_REALCLOCK=1 (measurement)
   static const bool realClock = [] { const char* e = std::getenv("KERNAMP_REALCLOCK"); return e && *e == '1'; }();
-  cfg.realDspClock = realClock;
+  cfg.realDspClock = realClock || m_settings.realDspClock;
   m_core = std::make_unique<KemperCore>(cfg);
   if (!m_core->boot()) { m_core.reset(); m_status.store(kFailed); return; }
 

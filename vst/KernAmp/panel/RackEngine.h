@@ -40,6 +40,11 @@ struct RackSettings {
   std::string fwDir;    // unpacked update (X/, CPUV2/)
   std::string rigPath;  // .kipr/.krig, or a pre-converted .stream
   std::string model = "MK2";   // "MK1" / "MK2": which Profiler generation the ARM side behaves like
+  // the DSP clock model (KemperCoreConfig::realDspClock; round B 2026-12-11): false = the emulator's (199.68 MHz, the
+  // reset PCTL, 2080 instructions per slot -- every verification so far), true = the Profiler's (the firmware's own
+  // PCTL on the ARM's 27 MHz reference, 245.7 MHz, 696 per slot). Changes the sound (measured: +1.1 dB, frequency
+  // response different above a few hundred Hz), so it is an option for the owner's ears, off by default.
+  bool realDspClock = false;
 };
 
 // What the DSP is doing: a snapshot the audio thread takes every ~100 ms (seqlock; any thread reads it).
