@@ -1969,7 +1969,6 @@ int main(int argc, char** argv) {
       const int bassA = e.Model().Value(bassN, -1);
       e.Model().SetValue(bassN, bassA == 9000 ? 5000 : 9000);   // an unsaved edit on rig A (a panel parameter)
       const int editedTo = e.Model().Value(bassN, -1);
-      std::fprintf(stderr, "rigtest: a=%s b=%s c=%s\n", a.c_str(), b.c_str(), c2.c_str());
       const size_t editsA = e.Model().Edits().size();
       e.SelectRig(b, false); settle();
       e.SelectRig(c2, false); settle();
