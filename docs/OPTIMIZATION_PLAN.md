@@ -62,6 +62,8 @@ it can be deleted). Build 55539bb itself is untouched on `feature/library-view-i
 Open: (1) install + click-test of 55539bb on the owner's M1 is waiting for the owner (the M1 is busy with installs today;
 `gh auth login` on it would let a mac-run job fetch the artifact; menus, rigs, lights and IR drop need a real session);
 (2) the `renderBlock` change needs callgrind + the identity gate with the owner's firmware (PC / M5) before it is kept;
-(3) the software-interface proposals above need a board on the DCI Design Hub ("Waiting for approval" page) before any build.
-Next, in order: (a) post the interface board on the Hub; (b) cabinet FIR kernel (stronger model); (c) remaining
-`renderBlock` checks, one measured change each; (d) the Mac install and click-test when the owner says go.
+(3) the software-interface proposals above are on the DCI Design Hub, "Waiting for approval" page, board
+`KernAmpSoftwareUi` (posted 2026-12-11 ~8:45 AM ET; six yes / no questions: search, click-and-type, one screen as a
+second view, drag slots, A/B + history, look). Nothing is built until the owner answers.
+Next, in order: (a) done (board posted); (b) cabinet FIR kernel (stronger model); (c) remaining
+`renderBlock` checks, one measured change each; (d) the Mac install and click-test when the owner says the M1 is free.
