@@ -783,6 +783,7 @@ void RackEngine::rigApplyStep(const RigStep& t) {
   m_rigNavigating = true;
   m_restoreEdits = true;
   m_restore = t.edits;
+  if (getenv("KERNAMP_RIGHIST_DEBUG")) fprintf(stderr, "rigapply: %s edits %zu\n", t.path.c_str(), t.edits.size());
   SelectRig(t.path, false);
   ShowKnobValue("Rig", t.name);
 }
