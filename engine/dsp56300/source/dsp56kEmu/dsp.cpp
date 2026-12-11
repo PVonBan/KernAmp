@@ -1780,24 +1780,12 @@ namespace dsp56k
 
 		static const bool legacyIpr = getenv("IPRLEGACY") != nullptr;
 
-		// vector -> its g_iprFields entry, the first one as the search did (2026-12-11, KernAmp: the linear search ran on every
-		// pending interrupt the DSP looked at, ~1-2 % of the run time on the M1)
-		static const auto iprIndex = []
-		{
-			std::array<int8_t, Vba_End> idx{};
-			idx.fill(-1);
-			for(size_t i = std::size(g_iprFields); i-- > 0;)
-				if(g_iprFields[i].vba < Vba_End)
-					idx[g_iprFields[i].vba] = static_cast<int8_t>(i);
-			return idx;
-		}();
-
 		if(!legacyIpr && m_iprMasking)
 		{
-			const int fi = _vba < Vba_End ? iprIndex[_vba] : -1;
-			if(fi >= 0)
+			for(const auto& f : g_iprFields)
 			{
-				const auto& f = g_iprFields[fi];
+				if(f.vba != _vba)
+					continue;
 
 				TWord reg;
 				switch(f.reg)
