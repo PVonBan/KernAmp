@@ -28,6 +28,14 @@ CommandLineTools`, Unix Makefiles, Release, arm64). Nothing left the Mac but tim
 | renderBlock bisect-switch hoist (947d7d6) | 5.37x | 4.79x | 5.37x | 5.20x |
 | + FIR MAC kernel on (841e84a) | 6.39x | 5.65x | 6.37x | 6.31x |
 | + JIT spin skip full step, renderBlock fast path (e5c0888) | **7.01x** | **6.23x** | **6.97x** | **6.82x** |
+| round C start (release/2026-12-11 after round B, same M1, other day load) | 6.97x | 6.11x | 6.74x | 6.55x |
+| + idle timers ask for no peripheral updates (round C) | 7.57x | 6.64x | 7.60x | 7.39x |
+| + frame-sync spin pass without its JIT block (round C) | 7.48x | 6.50x | 7.40x | 7.22x |
+
+Round C (2026-12-11): the last two rows are separate runs (the spin pass measured as an interleaved A/B in one run: +0.7-1.0 %
+on all four rigs, `KERNAMP_NATIVESPIN=0` for the comparison); run-to-run spread on the M1 is about 1-2 %. MD5s unchanged
+throughout. renderBlock passes per frame 77.8 -> 64.8 (6505 #2); peripheral events per frame 16 -> 8 (only the ESAI slots).
+Rig changes at small buffers, the DSP thread option and what did not help: AGENTS.md "Round C" and docs/ROUNDS.md.
 
 +30 % real-time headroom per instance, bit-identical. Kept and on by default: the FIR kernel (`jitMacKernel`), the full-step
 spin skip (`jitSkipFullStep`), the renderBlock fast path (`KERNAMP_NOFASTLOOP=1` for A/B).
@@ -72,7 +80,8 @@ Baseline first, on the commit before the change, then the same on the branch:
 3. ~~**JIT invalidation on X/Y writes into compiled code**~~ (REVIEW_PLAN 3c) -- done 2026-12-11 (round A): `guardBridgedCode`,
    bit-identical, no measurable cost. `jitAfterFrame = 8000` stays for another reason (DO-loop time model during the boot, see
    AGENTS.md); the 6505 #2 rig-load residue no longer exists.
-4. **Peripheral emulation** (about 15 %): ESAI clock and interrupt paths in `engine/dsp56300`.
+4. **Peripheral emulation** (about 15 %): ESAI clock and interrupt paths in `engine/dsp56300`. Round C took the idle timers'
+   half of the events; left: EsxiClock::exec / Esai::execTX / execRX / isInterruptMasked (~8 % together in the M1 profile).
 5. **Plug-in side**: `UpdateStatusText` rebuilds its string every idle tick (small allocations, not a real cost);
    cache it only if a profile shows it.
 Already cheap, nothing to take: the lock-free rings between the interface and the audio thread; redraws happen only

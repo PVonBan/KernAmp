@@ -104,17 +104,11 @@ struct KemperCore::Impl {
     // measurement (2026-12-11): renderBlock loop passes, and with KERNAMP_PCHIST=1 the PC each pass ends at
     uint64_t loopPasses = 0;
     uint64_t nativeSpinPasses = 0;   // round C: passes of the frame-sync spin run without its JIT block (see renderBlock)
-    int spinCycles = -1;
+    int spinCycles = -1;             // cycles the spin instruction's JIT block adds per pass (measured once, -1 = not yet)
     // round C: blocks compiled within a second of a live rig change are compiled without the JIT optimizer (see sendSysEx)
     size_t lightUntil = 0;           // frame the optimizer comes back on (0 = on)
     bool lightCompile = true;        // KemperCoreConfig::jitLightCompileOnRigChange, KERNAMP_LIGHTCHANGE
-    void setOptimizer(bool on) {
-        static const uint32_t lightMax = [] { const char* e = std::getenv("KERNAMP_LIGHTMAXBLOCK"); return e && *e ? (uint32_t)atoi(e) : 0u; }();   // measurement
-        auto c = dsp.getJit().getConfig();
-        c.enableOptimizer = on;
-        if (lightMax) c.maxInstructionsPerBlock = on ? 0 : lightMax;
-        dsp.getJit().setConfig(c);
-    }             // cycles the spin instruction's JIT block adds per pass (measured once, -1 = not yet)
+    void setOptimizer(bool on) { auto c = dsp.getJit().getConfig(); if (c.enableOptimizer != on) { c.enableOptimizer = on; dsp.getJit().setConfig(c); } }
     std::unordered_map<uint32_t, uint64_t> pcHist;
     bool pcHistOn = [] { const char* e = std::getenv("KERNAMP_PCHIST"); return e && *e == '1'; }();
 

@@ -202,7 +202,7 @@ Kemper Profiler 自己的 DSP 固件来出声，并封装为 VST3 插件。不�
   MK2 音色流（插件默认）88 通过、96 / 100 失败。用 64，不要超过约 80。`lookaheadMismatches()` 统计提前给出、后来播放时不同的帧
   （开机后第一次加载音色开头的几十帧在 −126 dBFS，不算）。PROFILER 模式、Send（slot0，不平移）和更重的音色没测过。
   检查 P:$38/$39 是否为上述两条指令时，代码里写了这两条指令的编码（`0x07df62` / `0x075f68`）。
-- **多实例**（2026-11-19）：每个插件实例有自己的引擎，在首次 `ProcessBlock` 时创建（不在构造函数里，避免宿主扫描时出问题）。
+- **多实例**（2026-11-19；2026-12-11 round C 起可以让每个实例的 DSP 在自己的线程上跑，见上文"Round C"）：每个插件实例有自己的引擎，在首次 `ProcessBlock` 时创建（不在构造函数里，避免宿主扫描时出问题）。
   以前同一进程只允许一个引擎（`g_engineOwned` 抢占），原因是"首个音色加载完、JIT 可以跳过帧同步自旋"的标志是全局变量
   `g_esaiFrameSyncJitLoaded`；现在是 `DSP::setFrameSyncSkipAllowed()`（每个 DSP 一份）。剩下的全局变量（`g_noScale`、
   `g_interruptsUseInterpreter`、`g_esaiFrameSyncSpinloopOpt`、`g_esaiSpinloopTfsOnly`、调试钩子）都是研究开关或所有引擎取同一值，
@@ -560,6 +560,38 @@ Finish 全部走通（插件内部 Send→Return 回路）。RM 编辑器里改�
     成功（状态码 7，频响与理论一致），所以**只记录、不执行**。
   - **640–680 fixed effects 块、func 6 事件**：ARM 的 DSPOutFilter 是否转发没有在时间盒内查清，继续不发（研究记录：加上后输出变化 ≤ 0.2 dB）。
   - **Live 模式的跳变**：是固件自己把一个已经排队的块重新渲染一遍（普通输出同一时刻也跳），Live 模式只是早 64 帧碰到；插件这边无法修，不改。
+- **Round C（2026-12-11）：速度**（详见 `docs/ROUNDS.md` 交接行；全部在 M1 上测，`vst/KernAmp/tests/m1_roundc.sh`，工作目录 `~/kernamp-roundC`）。
+  身份检查（`dsp_bench` 10 s、块 512、3 次）4 个门禁音色的 out.raw MD5 每一步都不变。
+  - **空闲的定时器不再要外设更新**（`dsp56k::Timers::setSkipWhenIdle`，`KemperCoreConfig::timersSkipIdle` 默认开，`KERNAMP_TIMERSKIP=0/1`）：
+    以前三个定时器不管开没开，每 2048 条指令要一次外设更新；固件从不开定时器，这是全部外设事件的一半（每帧 8 个，另 8 个是 ESAI slot），
+    每一个也让帧同步等待多回一次 `renderBlock`。现在没有定时器开着时返回最大延迟；第一个被打开时从打开那一刻开始计数（`writeTCSR`
+    设时钟并让外设马上跑一次；以前它还会算上上一次空闲更新以来的时间）。ESAI 事件的目标时刻是绝对的，所以落在同样的指令上。
+    M1：6505 #2 6.97 → 7.57 倍实时，Value Crunch 6.11 → 6.64，Sold S+L+O 6.74 → 7.60，High Watt 6.55 → 7.39（+9…13 %），
+    每帧 `renderBlock` 循环 77.8 → 64.8 次。
+  - **帧同步等待在 `renderBlock` 里直接执行**（`KERNAMP_NATIVESPIN=0` 关）：P:$893 `brclr #13,x:<<$ffffb3,*`（字 $04B30D / 0，每次调用检查）
+    以前每次经 trampoline 进一个单指令 JIT 块。现在按那个块的顺序在 C++ 里做（`DSP::execInterruptFunc` / `execJitBlock` 是 `execJit` 的两半，
+    `dsp56k::dspSkipToEsaiTransmitFrameSync` 是块调用的同一个跳过函数）：中断函数（外设或待处理中断；长中断改了 PC 就照常跑它的块）、跳到下一个
+    slot、读状态前到期的外设（`execPeripheralsWithinBlock`）、SAISR 的 TFS 位（块是经指针读的，没有读副作用）、分支、块的计数（1 条指令，
+    周期数第一次时实测）。每帧约 12 次（剩下约 13 次停在 $893 里）不再进 JIT 代码；逐位相同，约 +1 %。
+  - **`renderBlock` 快速路径在喂音色字节时也用**（启动时的音色加载在 JIT 开始之后、live 换音色、参数写入）：喂字节和"加载完"的检查放在和普通循环
+    相同的位置。
+  - **换音色后 1 s 内新编译的 JIT 块不做优化**（`KemperCoreConfig::jitLightCompileOnRigChange` 默认开，`KERNAMP_LIGHTCHANGE=0/1`；`jitOptimizer`
+    / `KERNAMP_JITOPT=0` 整体关优化做对比）：live 换音色时固件跑第一次见到（第一次换：约 40 个块）或刚被改写（之后：几个）的代码，JIT 在第一次
+    运行它的音频块里编译，32 帧缓冲时那一块超时。不做优化的块编译快约三分之一；优化器只占稳定速度约 1 %，输出不变（换音色运行的 MD5 开 / 关相同）。
+    `dsp_bench` 加了 `KERNAMP_BENCHSWITCH=<rig2>`（每 2 s 换一次，`KERNAMP_SWITCHEVERY` 帧数）：每次换音色后 0.5 s 内最坏的块、在哪一帧、
+    编了几个 JIT 块（`Jit::getBlocksCreated`）。M1，6505 #2 ↔ Value Crunch：32 帧缓冲最坏块 round C 前 149–159 %，现在 95–103 %（8 次里 6 次约
+    60 %）；64 帧 ≤ 73 %，128 帧 ≤ 56 %。**还没完全做到**：编译新代码的那一块（第一次换到某个音色、或固件改写了代码）在 32 帧时仍会到 100 % 左右。
+    试过没用的：预热时先换一次同一个音色（输出 MD5 变了，第一次换到别的音色照样编译）、限制块长度（`maxInstructionsPerBlock` 48：没变化）。
+    下一步要的是按内容缓存编译好的块（被改写回同样的代码时复用），JIT 的块互相链接，改动大，单独做。
+  - **每个实例的 DSP 在自己的线程上**（主机参数 "DSP Thread" `kDspThread`，不可自动化，默认关；状态栏菜单 "DSP on its own thread"；工程状态版本 6）：
+    `DspPipeline.h`（纯 std，`tests/dsp_pipeline_test.cpp` 不需要固件）：`ProcessBlock` 把这一块交给 worker、拿回上一块的结果；输出 FIFO 开头放
+    块大小那么多的 0，所以不管宿主给多大的块（≤ `GetBlockSize()`），输出都正好晚 `Latency()` 帧，并报告给宿主（`ComputeLatency` 加上它）。
+    worker 跑原来的整个处理（`ProcessBlockDirect`，宿主信息在音频线程取好放进 `BlockCtx`），两边不会同时碰缓冲区（握手：先自旋一会再等条件变量）。
+    worker 要实时调度（macOS time-constraint，周期 = 缓冲长度；Windows TIME_CRITICAL；Linux SCHED_FIFO 能给就给）。打开 = 先出一块静音，
+    关掉 = 丢掉一块（输出跳一次，像 Live 模式）。`OnActivate` / 析构先等 worker。M1，`series_bench`（N 个实例串在一条轨上，同一个线程依次调用，
+    6505 #2，10 s）：512 帧 2 / 4 / 6 / 8 个：不开 3.3 / 1.6 / 1.06（146 块超时）/ 0.84 倍实时，开 6.6 / 6.4 / 6.5 / 6.5 倍、0 块超时；128 帧 4 / 6 个：
+    1.6 / 1.09 → 6.3 / 6.3。每个实例开线程的输出 = 不开时的输出晚一块，逐位相同。界面测试 `tests/uitest/round_c.txt`（延迟 193 → 193 + 块大小 → 193，
+    三次都有声音）。真实宿主里没试过。
 - **宿主延迟报告**（2026-12-11，round A）：插件向宿主报告延迟 = 固件的输入 → 主输出延迟（`RackEngine::kDspLatencyFrames` = 193 帧，
   Live 模式减去 `kLiveLookahead` 64 = 129）+ 采样率转换（其他宿主采样率：DSP 延迟按 宿主采样率 / 44100 换算，再加 `HostRateBridge`
   的 `LatencyHostFrames()`；没有桥的线性回退不另加）。算式在 `kernamp::PluginLatencyFrames`（HostRate.h）。`config.h` 的 `PLUG_LATENCY`

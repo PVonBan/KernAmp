@@ -496,15 +496,6 @@ void RackEngine::warm() {
   };
   m_core->loadRig(m_stream.data(), m_stream.size());
   waitLoaded();
-  // Round C (2026-12-11, measurement switch KERNAMP_WARMCHANGE=1): the rig's own change stream once more, so the firmware's
-  // rig-change code is JIT-compiled before the engine is handed out (the first live change compiled ~40 blocks inside
-  // audio blocks: 105-114 % of a 32-frame buffer's time on the M1, later changes ~60 %).
-  static const bool warmChange = [] { const char* e = std::getenv("KERNAMP_WARMCHANGE"); return e && *e == '1'; }();
-  if (warmChange && !m_abortWarm.load(std::memory_order_relaxed)) {
-    m_lamport = 132;   // after the boot stream's 129..131; ChangeRig counts on from here (no block runs before m_ready)
-    const std::vector<uint8_t> change = RigChangeStream(m_stream, m_lamport);
-    if (!change.empty()) { m_core->sendSysEx(change.data(), change.size()); waitLoaded(); }
-  }
   // Let the load transient die out before going "ready" (otherwise the first seconds are a drone).
   run(18000);                         // the JIT activates during this window
   // A re-warm of the same rig (Release): what the previous engine had been sent on top of the rig stream --
