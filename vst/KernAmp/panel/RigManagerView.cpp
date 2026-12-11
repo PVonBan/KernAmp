@@ -287,7 +287,9 @@ void RigManagerView::Draw(IGraphics& g) {
   g.DrawText(title, "Rig Manager", IRECT(head.L + kPad, head.T, head.L + 160, head.B));
   const std::string& cur = m_engine.Settings().rigPath;
   const std::string folderPath = m_irMode ? m_irFolder : m_engine.BrowseFolder();
-  const std::string folder = folderPath.empty() ? std::string("(no rig folder -- add one with Add Folder...)") : folderPath;
+  // searching rigs covers every folder of the library (refresh): the header says so instead of naming the open folder
+  const std::string folder = !m_irMode && !m_search.empty() ? std::string("Search in all folders: \"") + m_search + "\""
+                           : folderPath.empty() ? std::string("(no rig folder -- add one with Add Folder...)") : folderPath;
   g.DrawText(dim, (folder + "   " + std::to_string(shownRows().size()) + (m_irMode ? " impulse responses" : " rigs") + (m_note.empty() ? "" : "   |   " + m_note)).c_str(),
              IRECT(head.L + 130, head.T, importRect().L - 10, head.B));
   const IRECT ir = importRect();
