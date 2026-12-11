@@ -49,6 +49,13 @@ gate)   # identity gate + speed: dsp_bench 10 s, block 512, best of 3, 4 rigs
   for n in "${RIGS[@]}"; do r=$(rigof "$n")
     for k in 1 2 3; do al 120 ./b/dsp_bench "$FW/Segments" "$FW" "$r" 10 512 "g$k.raw" 2>&1 | grep -E "x real|passes" ; done
     echo "$n  $(md5 -q g1.raw) $(md5 -q g2.raw) $(md5 -q g3.raw)"; done ;;
+ab)     # speed A/B: default vs the environment in $AB (e.g. AB=KERNAMP_NATIVESPIN=0), best of 3, interleaved, MD5s
+  for n in "${RIGS[@]}"; do r=$(rigof "$n"); a=""; b=""
+    for k in 1 2 3; do
+      a="$a $(al 120 ./b/dsp_bench "$FW/Segments" "$FW" "$r" 10 512 ab0.raw 2>&1 | grep -oE '[0-9.]+x real' | cut -dx -f1)"
+      b="$b $(env $AB al 120 ./b/dsp_bench "$FW/Segments" "$FW" "$r" 10 512 ab1.raw 2>&1 | grep -oE '[0-9.]+x real' | cut -dx -f1)"
+    done
+    echo "$n: default$a | $AB$b | md5 $(md5 -q ab0.raw) $(md5 -q ab1.raw)"; done ;;
 stats)  # where the passes and peripheral events come from (measurement build)
   cfg bs -DCMAKE_CXX_FLAGS=-DKERNAMP_PERIPH_STATS; mk bs dsp_bench; ts "stats built"
   KERNAMP_PCHIST=1 KERNAMP_DISASM=${DISASM:-885-89a} al 300 ./bs/dsp_bench "$FW/Segments" "$FW" "$R1" 10 512 s.raw 2>&1 | grep -vE "^param|^dsp report" | head -80 ;;

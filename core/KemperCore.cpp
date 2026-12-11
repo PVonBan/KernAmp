@@ -43,6 +43,7 @@ namespace dsp56k {
     extern bool g_esaiSpinloopTfsOnly;
     extern bool g_interruptsUseInterpreter;
     extern bool g_noScale;
+    void dspSkipToEsaiTransmitFrameSync(DSP* _dsp);   // jitops_jmp.cpp (fork, round C)
 }
 
 static int32_t sext24(TWord v) { return (v&0x800000) ? (int32_t)(v|0xff000000) : (int32_t)(v&0xffffff); }
@@ -102,6 +103,8 @@ struct KemperCore::Impl {
     uint64_t spinSkips = 0;
     // measurement (2026-12-11): renderBlock loop passes, and with KERNAMP_PCHIST=1 the PC each pass ends at
     uint64_t loopPasses = 0;
+    uint64_t nativeSpinPasses = 0;   // round C: passes of the frame-sync spin run without its JIT block (see renderBlock)
+    int spinCycles = -1;             // cycles the spin instruction's JIT block adds per pass (measured once, -1 = not yet)
     std::unordered_map<uint32_t, uint64_t> pcHist;
     bool pcHistOn = [] { const char* e = std::getenv("KERNAMP_PCHIST"); return e && *e == '1'; }();
 
@@ -610,6 +613,21 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
         const bool hasSpin = d.hasSpinSkip;
         const uint32_t spinA = hasSpin ? d.cfg.spinSkip[0] : 0xffffffff;
         auto* const periph = static_cast<Peripherals56362*>(dsp.getPeriph(0));
+        /*  Round C (2026-12-11): the frame-sync wait handled here, not by its JIT block. P:$893 is
+            `brclr #13,x:<<$ffffb3,*` (wait for the transmit frame sync), the PC of ~24 of ~78 passes per frame (13 of 65 once
+            idle timers stopped asking for updates): one pass per peripheral event while the DSP waits. Each pass went through
+            the trampoline into a one-instruction block. The pass below does what that block does, in its order (JitBlock::emit,
+            jitops_jmp.cpp, Jitmem::readPeriph): the trampoline's interrupt function (only when it is the peripherals', i.e. no
+            interrupt waits: otherwise the real block runs), the spin's skip to the next slot (the same function the block
+            calls), the peripherals if due before the status read (execPeripheralsWithinBlock), the TFS bit of SAISR (the block
+            reads the register through its pointer, without the read side effect), the branch, then the block's counts (one
+            instruction, its cycles; measured on the first real pass). Only for that exact instruction word at that address
+            (checked per call), and only while the JIT's own spin skip is on. KERNAMP_NATIVESPIN=0 turns it off (A/B). */
+        static const bool nativeEnv = [] { const char* e = std::getenv("KERNAMP_NATIVESPIN"); return !(e && *e == '0'); }();
+        const bool nativeSpin = nativeEnv && hasSpin && dsp56k::g_esaiFrameSyncSpinloopOpt &&
+                                d.mem.get(MemArea_P, spinA) == 0x04b30d && d.mem.get(MemArea_P, spinA + 1) == 0;
+        const auto periphFunc = dsp.getExecPeripheralsFunc();
+        const TWord& saisr = periph->getEsai().readStatusRegister();
         uint32_t pc = dsp.getPC().toWord();
         for (; k < maxInstr && d.txPos < n; ++k) {
             if (pc == spinA && pX.shiRxCount() == 0) {   // SPINSKIP, as below
@@ -618,7 +636,25 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
                 const TWord step = (rem < untilPeriph) ? rem : (TWord)untilPeriph;
                 if (step > 0) { dsp.fastForward(step, step); d.spinSkips++; }
             }
-            dsp.exec();
+            if (nativeSpin && pc == spinA && dsp.getInterruptFunc() == periphFunc) {
+                if (d.spinCycles >= 0) {
+                    periphFunc(&dsp);                                     // the trampoline's interrupt function
+                    dsp56k::dspSkipToEsaiTransmitFrameSync(&dsp);         // the block: the spin's skip
+                    if (periph->getTargetClock() <= dsp.getInstructionCounter() && dsp.getInterruptFunc() == periphFunc)
+                        periphFunc(&dsp);                                 // peripherals due before the status read
+                    const bool tfs = (saisr >> Esai::M_TFS) & 1;
+                    dsp.setPC(tfs ? spinA + 2 : spinA);
+                    dsp.fastForward(1, (TWord)d.spinCycles);              // the block's counts
+                    ++d.nativeSpinPasses;
+                } else {   // the first such pass runs the block and measures its cycles (its skip adds the same to both counts)
+                    const uint64_t i0 = dsp.getInstructionCounter(), c0 = dsp.getCycles();
+                    dsp.exec();
+                    const uint64_t di = dsp.getInstructionCounter() - i0, dc = dsp.getCycles() - c0;
+                    if (di >= 1 && dc + 1 >= di && dc + 1 - di < 64) d.spinCycles = (int)(dc + 1 - di);
+                }
+            } else {
+                dsp.exec();
+            }
             pc = dsp.getPC().toWord();
             if (pc < 2 && d.currentFrame > 64)
                 break;
@@ -749,7 +785,8 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
 }
 
 uint64_t KemperCore::loopPasses() const { return m_impl->loopPasses; }
-void KemperCore::resetMeasurement() { m_impl->loopPasses = 0; m_impl->pcHist.clear(); }
+uint64_t KemperCore::nativeSpinPasses() const { return m_impl->nativeSpinPasses; }
+void KemperCore::resetMeasurement() { m_impl->loopPasses = 0; m_impl->nativeSpinPasses = 0; m_impl->pcHist.clear(); }
 std::vector<std::pair<uint32_t, uint64_t>> KemperCore::pcHistogram() const {
     std::vector<std::pair<uint32_t, uint64_t>> v(m_impl->pcHist.begin(), m_impl->pcHist.end());
     std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second > b.second; });

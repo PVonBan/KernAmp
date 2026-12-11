@@ -191,6 +191,7 @@ public:
     // measurement: passes of renderBlock's loop (one per JIT block run) since boot, and with KERNAMP_PCHIST=1 the PCs
     // the passes ended at, most frequent first
     uint64_t loopPasses() const;
+    uint64_t nativeSpinPasses() const;   // of those, frame-sync spin passes run without the JIT block (round C)
     void resetMeasurement();   // loop passes and the PC histogram start over (a benchmark leaves out the warm-up)
     std::vector<std::pair<uint32_t, uint64_t>> pcHistogram() const;
 
