@@ -225,6 +225,7 @@ namespace  dsp56k
 		void doLoopBodyInRegisters();
 		void doLoopBodyInRegistersEquivalence();
 		void doLoopMacKernelEquivalence();
+		void bridgedCodeWrittenThroughXY();
 		void blockOnExtensionWord();
 		void dorShortAddress();
 		void trapContinues();

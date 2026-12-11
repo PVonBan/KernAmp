@@ -284,6 +284,10 @@ namespace dsp56k
 			// must go through the trampoline: it establishes regDspPtr, which blocks no longer set up
 			// themselves. A direct call here leaves regDspPtr at whatever the caller happened to have.
 			m_jit.getTrampoline().execOne(&reg, pc, m_jitEntries[pc]);
+
+			// JitConfig::guardBridgedCode: a block left because its code had been rewritten (it ran nothing)
+			if(m_jit.hasStaleCode())
+				m_jit.handleStaleCode();
 		}
 
 		ASMJIT_FORCE_INLINE void execInterpreter() noexcept

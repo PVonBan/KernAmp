@@ -549,7 +549,15 @@ void RackEngine::EndBlock() {
 DspConfigInfo RackEngine::GetDspConfig() {
   // jitAfterFrame / instrPerFrame / message gaps: the values verified against the interpreter and by ear
   // (AGENTS.md); spinSkip is the 14.2.x idle loop (the P program is the same in 14.2.1 and 14.2.2)
-  return DspConfigInfo{0x802, 0x893, 44000, 200, 40, 8000, 44100.0};
+  // jitAfterFrame 2 since 2026-12-11 (round A): the JIT runs from the start. Before, it waited until frame 8000 because the
+  // firmware's start-up linker (P:$19F2, frames ~2800-4600) rewrites code in shared RAM through X moves, which the JIT did not
+  // see; JitConfig::guardBridgedCode (KemperCoreConfig::jitGuardBridgedCode) now recompiles such code. KERNAMP_JITAFTER=<n>
+  // overrides for a comparison (-1 = interpreter only).
+  static const int jitAfter = [] {
+    const char* e = std::getenv("KERNAMP_JITAFTER");
+    return e && *e ? std::atoi(e) : 2;
+  }();
+  return DspConfigInfo{0x802, 0x893, 44000, 200, 40, jitAfter, 44100.0};
 }
 
 void RackEngine::snapshot() {

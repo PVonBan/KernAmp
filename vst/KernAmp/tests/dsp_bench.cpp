@@ -88,6 +88,8 @@ int main(int argc, char** argv) {
   if (KemperCore* c = e.BeginBlock(true)) {   // measurement: loop passes per frame and the PCs they end at (KERNAMP_PCHIST=1)
     const double fr = (double)(c->frameCount() - frame0);
     printf("renderBlock passes %.1f per frame\n", fr > 0 ? (double)c->loopPasses() / fr : 0.0);
+    printf("JIT blocks recompiled for rewritten shared-RAM code: %llu (jitAfterFrame %d)\n", (unsigned long long)c->staleCodeRecompiles(),
+           RackEngine::GetDspConfig().jitAfterFrame);
     const auto h = c->pcHistogram();
     uint64_t tot = 0; for (const auto& kv : h) tot += kv.second;
     for (size_t i = 0; i < h.size() && i < 16; ++i) printf("  pc %06x  %5.1f %%  %.2f per frame\n", h[i].first, 100.0 * h[i].second / (double)tot, h[i].second / fr);

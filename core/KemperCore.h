@@ -60,6 +60,11 @@ struct KemperCoreConfig {
     // the JIT's frame-sync spin skip runs to the next peripheral event instead of one instruction short (2026-12-11, M1, 4 rigs:
     // out.raw bit-identical, 1.8 fewer loop passes per frame, +0.3-1.4 %). KERNAMP_SKIPFULL=0 / 1 overrides.
     bool jitSkipFullStep = true;
+    // code rewritten through X / Y moves in shared RAM (the start-up linker at P:$19F2, rig loads) recompiled before it runs
+    // (dsp56k::JitConfig::guardBridgedCode, 2026-12-11, round A). Without it the JIT has to wait for the linker (jitAfterFrame
+    // 8000) and a rig load under the JIT left a residue against the interpreter (6505 #2 about -43 dB). KERNAMP_CODEGUARD=0 / 1
+    // overrides for a comparison.
+    bool jitGuardBridgedCode = true;
     std::vector<uint32_t> jitFixDo;        // default: {0x2f64}
     uint32_t jitInterpLo = 0, jitInterpHi = 0;
 
@@ -189,6 +194,8 @@ public:
     uint32_t getPC() const;
     size_t   shiRxCount() const;
     uint64_t instructionCounter() const;
+    // JIT blocks recompiled because their code in shared RAM had been rewritten (JitConfig::guardBridgedCode)
+    uint64_t staleCodeRecompiles() const;
 
     // Register snapshot for diagnostics / ENDREGS
     struct Registers {
