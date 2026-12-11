@@ -1958,6 +1958,10 @@ int main(int argc, char** argv) {
     auto name = [](const std::string& p) { return p.substr(p.find_last_of('/') + 1); };
     auto settle = [&] { for (int i = 0; i < 6; ++i) e.Idle(0); };
     if (list.size() >= 3) {
+      // coming out of PERFORM the browser rig is selected again after the debounce: wait for a file rig before the edit
+      for (int i = 0; i < 100 && e.Settings().rigPath.rfind("perf:", 0) == 0; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); e.Idle(0); }
+      if (e.Settings().rigPath.rfind("perf:", 0) == 0) { e.SelectRig(list[0], false); settle(); }
+      for (int i = 0; i < 60 && e.GetStatus() != RackEngine::kReady; ++i) { R.render(1); e.Idle(0); }
       const std::string a = e.Settings().rigPath;
       std::string b, c2;
       for (const auto& p : list) if (p != a) { if (b.empty()) b = p; else if (c2.empty()) { c2 = p; break; } }
