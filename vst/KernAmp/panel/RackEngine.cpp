@@ -736,6 +736,7 @@ bool RackEngine::Idle(int settleMs) {
   m_rigNavigating = false;
   if (!navigating) rigRecordLeft();   // the rig being left, with its unsaved edits (RigBack)
   ChangeRig(s);   // live into the running engine, or a re-warm
+  if (getenv("KERNAMP_RIGHIST_DEBUG")) fprintf(stderr, "rigstep: navigating %d restoreEdits %d restore %zu path %s\n", (int)navigating, (int)m_restoreEdits, m_restore.size(), target.c_str());
   if (navigating && m_restoreEdits) {   // RigBack / RigForward: the edits the rig had when it was left
     m_restoreEdits = false;
     std::vector<std::pair<int, int>> w;
@@ -743,6 +744,7 @@ bool RackEngine::Idle(int settleMs) {
       if (m_panel.Value(kv.first, -1) != kv.second) w.emplace_back(kv.first, kv.second);
     m_restore.clear();
     if (!w.empty()) m_panel.ApplyValues(w, false);   // edits, not undo steps (as a project reload)
+    if (getenv("KERNAMP_RIGHIST_DEBUG")) fprintf(stderr, "rigstep: applied %zu, edits now %zu\n", w.size(), m_panel.Edits().size());
   }
   return true;
 }
