@@ -76,7 +76,8 @@ int main(int argc, char** argv) {
       if (switchCount > 1) printf("  change %zu: worst block %.0f %% at +%zu frames, JIT blocks made %llu (%llu in that block)\n", switchCount - 1,
                                   100.0 * curWorst, curWorstAt, (unsigned long long)curBlocks, (unsigned long long)curWorstBlocks);
       curWorst = 0; curWorstAt = 0; curBlocks = 0; curWorstBlocks = 0; changeAt = done;
-      nextSwitch += 2 * 44100;
+      static const size_t every = [] { const char* e = std::getenv("KERNAMP_SWITCHEVERY"); return e && *e ? (size_t)atol(e) : (size_t)2 * 44100; }();
+      nextSwitch += every;
       switchUntil = done + 44100 / 2;
     }
     const auto b0 = clk::now();

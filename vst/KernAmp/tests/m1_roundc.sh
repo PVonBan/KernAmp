@@ -65,6 +65,11 @@ prof)   # macOS sample profile of a 40 s render, top of stack
   awk '/Sort by top of stack/{f=1} f' prof.txt | head -50 ;;
 switchab) # rig changes with $AB vs without (32 frames), and the output of both runs compared
   for v in "X=1" "$AB"; do echo "== $v"; (export $v; KERNAMP_BENCHSWITCH="$R2" al 300 ./b/dsp_bench "$FW/Segments" "$FW" "$R1" 20 32 sw.raw 2>&1 | grep -E "x real|change [0-9]" | sed 's/, JIT blocks made/ jit/' | cut -c1-110); md5 -q sw.raw; done ;;
+profswitch) # where the time goes while rigs change every 0.25 s (32-frame blocks): callers of the JIT compiler
+  KERNAMP_BENCHSWITCH="$R2" KERNAMP_SWITCHEVERY=11025 al 300 ./b/dsp_bench "$FW/Segments" "$FW" "$R1" 120 32 > p.txt 2>&1 & pid=$!
+  sleep 6; bp=$(pgrep -n dsp_bench); sample "$bp" 15 -file "$W/prof.txt" 2>&1 | tail -1; wait $pid; grep -E "x real|rig changes" p.txt
+  awk '/Sort by top of stack/{f=1} f' prof.txt | head -40
+  echo "--- compile share"; grep -E "JitBlockChain::emit|JitBlockChain::create|JitOptimizer|asmjit::.*JitRuntime::_add|destroy" prof.txt | head -12 | cut -c1-150 ;;
 switch) # rig changes into the running engine at small buffers (6505 #2 <-> Value Crunch #1 every 2 s)
   for bl in ${*:-32 64 128}; do
     for k in 1 2; do echo "== block $bl run $k"; KERNAMP_BENCHSWITCH="$R2" al 300 ./b/dsp_bench "$FW/Segments" "$FW" "$R1" 20 "$bl" 2>&1 | grep -E "rig changes|x real|above 100|change [0-9]" | tr '\n' ';' | sed 's/;  change/ |/g'; echo; done
