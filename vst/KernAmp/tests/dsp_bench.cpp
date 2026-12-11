@@ -51,6 +51,12 @@ int main(int argc, char** argv) {
   const bool tunerProbe = [] { const char* t = std::getenv("KERNAMP_TUNERPROBE"); return t && *t == '1'; }();
   const double toneHz = [] { const char* t = std::getenv("KERNAMP_BENCHHZ"); return t && *t ? atof(t) : 110.0; }();
   if (tunerProbe) { e.SetMode(1); e.Idle(0); }
+  // round C (2026-12-11): KERNAMP_BENCHSWITCH=<rig2.kipr> changes rigs into the running engine every 2 s from 2 s on (rig2,
+  // back, ...), the way the panel does (SelectRig + Idle -> ChangeRig), and reports the worst block in the 0.5 s after each
+  const char* const switchRig = std::getenv("KERNAMP_BENCHSWITCH");
+  const std::string rigA = argv[3];
+  size_t nextSwitch = 2 * 44100, switchCount = 0, switchOver = 0, switchUntil = 0;
+  double switchWorst = 0;
   std::vector<int32_t> in(block), l(block), r(block);
   FILE* raw = argc > 6 ? fopen(argv[6], "wb") : nullptr;
   std::vector<size_t> overFrames;   // start frame of each block above 100 % after the first second
@@ -61,6 +67,13 @@ int main(int argc, char** argv) {
   while (done < frames) {
     const size_t n = std::min(block, frames - done);
     for (size_t i = 0; i < n; ++i) in[i] = (int32_t)(0.1 * 8388607.0 * std::sin(2 * M_PI * toneHz * (double)(ph++) / 44100.0));
+    if (switchRig && *switchRig && done >= nextSwitch) {
+      e.SelectRig(switchCount % 2 == 0 ? std::string(switchRig) : rigA);
+      e.Idle(0);
+      ++switchCount;
+      nextSwitch += 2 * 44100;
+      switchUntil = done + 44100 / 2;
+    }
     const auto b0 = clk::now();
     KemperCore* core = e.BeginBlock(true);
     if (core) core->renderBlock(in.data(), l.data(), r.data(), n);
@@ -78,6 +91,11 @@ int main(int argc, char** argv) {
       over50 += load > 0.5;
       over100 += load > 1.0;   // a dropout on a real-time thread
       if (load > 1.0) overFrames.push_back(done);
+    }
+    if (done < switchUntil) {
+      const double load = dt / ((double)n / 44100.0);
+      switchWorst = std::max(switchWorst, load);
+      switchOver += load > 1.0;
     }
     done += n;
   }
@@ -98,6 +116,9 @@ int main(int argc, char** argv) {
   const DspInfo d = e.GetDspInfo();
   printf("warm-up %.2f s; %.1f s of audio in %.2f s: %.2fx real time (DSP load %.0f %%, worst block %.0f %%, after 1 s %.0f %%)\n",
          warm, seconds, renderSec, seconds / renderSec, 100.0 * renderSec / seconds, 100.0 * worstBlock, 100.0 * worstLater);
+  if (switchRig && *switchRig)
+    printf("rig changes %zu (live %u): worst block in the 0.5 s after a change %.0f %%, %zu blocks above 100 %%\n", switchCount,
+           e.LiveRigChanges(), 100.0 * switchWorst, switchOver);
   printf("after 1 s: %zu blocks, %zu above 50 %%, %zu above 100 %% (dropouts)\n", laterBlocks, over50, over100);
   if (!overFrames.empty()) {
     printf("blocks above 100 %% start at frame:");
