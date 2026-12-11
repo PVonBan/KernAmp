@@ -28,7 +28,7 @@ jobs:
           cd "$HOME/dl"
           APP=$(find . -name KernAmp.app -maxdepth 4 | head -1); VST=$(find . -name KernAmp.vst3 -maxdepth 4 | head -1)
           echo "app=$APP vst3=$VST"
-          for b in "$APP" "$APP/Contents/MacOS/KernAmp" "$VST/Contents/MacOS/KernAmp"; do echo "-- $b"; lipo -archs "$b" 2>&1; done
+          for b in "$APP/Contents/MacOS/KernAmp" "$VST/Contents/MacOS/KernAmp"; do echo "-- $b"; lipo -archs "$b" 2>&1; done
           codesign -vv "$APP" 2>&1 | tail -3
           /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Print LSMinimumSystemVersion" "$APP/Contents/Info.plist"
