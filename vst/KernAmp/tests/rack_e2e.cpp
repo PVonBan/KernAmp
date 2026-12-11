@@ -1258,7 +1258,7 @@ int main(int argc, char** argv) {
       e.Idle(0);
       e.Flush(nullptr);
       R.render(1);
-      check(range >= 8192 ? sent(7) == 0 : sent(7) == 4096, "WahPed > Vol off with the volume at 0: ResetVolumePedal",
+      check(range > 8192 ? sent(7) == 0 : sent(7) == 4096, "WahPed > Vol off with the volume at 0: ResetVolumePedal (range <= 8192)",
             "volume " + std::to_string(sent(7)) + ", range " + std::to_string(range));
       // WahPed > Pitch on: MorphPed > Pitch off, CC 1 also moves the pitch pedal
       e.Model().SetValue(nPit, 1);

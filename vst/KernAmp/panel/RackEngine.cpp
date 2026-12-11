@@ -705,9 +705,12 @@ bool RackEngine::Idle(int settleMs) {
   {   // ResetVolumePedalTrigger: the wah pedal stops being the volume pedal (a wah came on, a link went off)
     const bool now = wahToVolumeRouting();
     if (m_wahToVolume && !now) {
-      // VolPedRangeIsNotPositive And Volume lt 25p (Patch/VolumePedalRange < 8192, the volume below 4096) -> 4096
+      // PanelLogic macro ResetVolumePedal: "VolPedRangeIsNotPositive And Volume lt 25p" -> SetValue
+      // System/MIDI/Controller007_ToDSP = 4096 (round B, 2026-12-11, read from the firmware: 25p is the global constant
+      // MSB25p = 4096 in ProfilerDeviceDefinitions.xml, the value set is 4096). Patch/VolumePedalRange is centred: 8192
+      // shows as 0.0, below it negative, so "not positive" is <= 8192 (until round B: < 8192, which missed the range 0)
       const int range = m_panel.Value(nrpn("Patch/VolumePedalRange"), 0);
-      if (range < 8192 && m_pedal[2] >= 0 && m_pedal[2] < 4096) sendPedal(7, 4096);
+      if (range <= 8192 && m_pedal[2] >= 0 && m_pedal[2] < 4096) sendPedal(7, 4096);
     }
     m_wahToVolume = now;
   }
