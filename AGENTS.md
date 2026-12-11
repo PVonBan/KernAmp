@@ -315,6 +315,17 @@ cmake --build vst/KernAmp/build --config Release --target KernAmp-vst3
 - **更多点击菜单（二）**（2026-12-11，所有者："全部加上并开始构建"）：**STORE 右键** = 替换文件 / 存为新音色 / 快照（演出槽里 = 存入该槽）；**UNDO / REDO 右键** = Undo / Redo / Undo every change（没做历史列表）；**旋钮右键** = "Reset to the rig's value"（`RackEngine::ResetKnob`，没做"输入数值"）；**PERFORM 模式下点 BROWSE 旋钮** = 演出菜单（每 25 个一组，演出下是 5 个槽，`SelectPerformance`）；音色菜单开头有 "Recent"（最近 8 个文件音色，`OnIdle` 里按 `rigPath` 变化记录，不存盘）。LCD 上"有未存改动"的小方块一直就有（`LcdState::edited`）。**没做**：Morph 菜单、效果键 I–IIII 的左键菜单、SYSTEM / QUICK / INPUT / OUTPUT 菜单、旋钮"输入数值"、A/B 对比、悬停提示、IR 试听、状态栏点击。构建和点击测试见下一条记录。
 - **模块键点击弹出菜单**（2026-12-11，所有者要求："点击 stomp / stack / effects 区的白色方块弹出菜单选东西；下面大的 STOMPS / STACK / EFFECTS 键开关整个区段"，后者本来就是这样）：Browse 模式、没有对话框时，点 STOMP A–D / X / MOD / DLY / REV / AMP / EQ / CAB 键不再直接开页面，而是 `KernAmp::ShowModuleMenu`：Edit...（开页面，原来的行为）、On（有开关的模块，打勾 = 开着）、效果槽的类型列表（固件 `ClassicTypes`，当前类型打勾，(empty) = 清空；DLY / REV 槽只列 145–166 / 177–193 的类型，这两个范围是从效果参数范围推的，没有对照 ARM；选类型 = `PanelModel::SetSlotType`，和 TYPE 旋钮同一套：新效果取固件默认参数、空槽自动开、一步 UNDO）、AMP / CAB 有 "Choose ... from Rig Manager..."（打开资源库视图，在那里右键 Use as Amp / Cabinet 或拖到 AMP / CAB 方块）。其他模式 / 对话框 / 效果键分配页里这些键照旧。`PanelModel` 新增 `SetSlotType` / `ToggleModuleOn` / `ModuleHasSwitch` / `SlotType`（`StepType` 现在走 `SetSlotType`）。**只做了 PanelModel / RackPanel 的 Linux 语法检查，`KernAmp.cpp` 没法在 Linux 检查，没有构建、没有点过**。菜单项很长（96 个类型）时靠原生菜单滚动。
 - **点 LCD 上的音色名弹出音色菜单**（2026-12-11，所有者要求；**只写了代码，`RackPanel.cpp` 在 Linux 上语法检查通过，`KernAmp.cpp` 没法在 Linux 上检查（iPlug2 要平台 API），没有构建、没有点过**）：模式 = Browse、LCD 在主页、没有对话框 / 弹出值、已载入音色时，点音色名框（`LcdRaster` 里 416×96 屏幕的 3,33–298,64）→ `RackHost::RigNameClicked`（默认空实现，测试不受影响）→ `KernAmp::RigNameClicked`：菜单 = `BrowseList()`（当前资源库文件夹，带音色页的筛选 / 排序），当前音色打勾，选一个走 `SelectRig`（和 BROWSE / 资源库视图一样，无缝换音色）；超过 40 个时按排序分子菜单（按名称排序 = 首字母，其他排序 = 每 30 个一组），末尾 "Rig Manager..."。子菜单的选择函数要设在每个子菜单上（iPlug2 在选项所在的菜单上调用）——这一点没验证，构建后要点一下。
+- **2026-12-11 所有者批准的界面改动（Hub 看板 "KernAmp Rack interface as it is now" 的 6 个问题全是 yes：保留 Rack 界面、不做单独的 Software 视图）**：
+  旋钮右键 "Enter value..."（`RackPanel::BeginKnobText` → `RackHost::KnobTextEntered` → `RackEngine::SetKnobText` / `ParseValue`：
+  按固件自己的显示规则反查，先找显示文字完全相同的原始值，否则找数字最近、单位字母相同的；GAIN / VOLUME 由插件按同样方法设主机参数）；
+  UNDO 右键 "Undo history"（`PanelModel::UndoHistory`，最近的在前，一组改动算一步，选第 n 行 = 撤销 n 步）；LCD 信号链方块之间拖动效果
+  （`RackPanel` 按下记住方块、松开在另一个方块上 = `RackHost::ChainDropped` → `RackEngine::MoveEffect`：两个槽交换（目标空 = 移动），一步 UNDO；
+  DLY / REV 只收自己的类型，范围同模块键菜单；不拖动的单击仍在松开时开菜单；拖动时源方块变暗、目标方块描边）；资源库搜索覆盖所有资源库文件夹、
+  文件里的全部字符串，多个词须都出现，结果按名称排序（筛选 / 排序只作用于文件夹视图）；A/B 对比（UNDO 和 STORE 右键菜单，`PanelModel::SetCompare`：
+  改过的参数回到载入 / 上次 STORE 的值，改动保留、不进 UNDO；任何修改或 UNDO 先退出对比；STORE 存的是改动）。
+  验证：`rack_ui_test`（不需要固件、Linux 上通过：历史分组、撤销 n 步、对比的数值 / 发给 DSP 的写入 / 不进 UNDO / 修改和 UNDO 和 STORE 先退出对比、
+  拖动可去的槽、ListRigFiles）。**`KernAmp.cpp` 在 Linux 上无法编译，`RackPanel.cpp` 只用替身 iPlug2 头文件编译过；没有在 Mac 上构建、没点过**；
+  `ParseValue` 和 `MoveEffect` 需要固件数据，没有测过。
 - Rig Manager（`panel/RigManagerView`，底栏按钮打开，盖在面板上）：列出音色目录（与 `BrowseList` 同一筛选 / 排序），可搜索，
   点一行加载，上下键切换，Esc 关闭。UI 测试脚本支持 `rigmgr` / `key up|down|esc`。
 - 其余按键：TYPE 按固件 `ClassicTypes`（96 种）切换效果，新效果用固件声明的参数默认值；COPY / PASTE 以模块的 ProfMIDI unit 为单位

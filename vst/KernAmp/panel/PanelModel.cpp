@@ -26,6 +26,7 @@ void PanelModel::SetRig(const KiprRig* rig, const std::vector<uint8_t>* bootStre
   m_values.clear();
   m_pending.clear();
   m_edited.clear();
+  m_compare = false;
   m_undo.clear();
   m_redo.clear();
   m_dialog.open = false;
@@ -70,6 +71,7 @@ double nowSec() {
 
 void PanelModel::apply(int nrpn, int v, bool record, bool edit) {
   if (nrpn < 0) return;
+  if (m_compare && (record || edit)) SetCompare(false);   // editing while comparing: back to the edits first
   v = std::max(0, std::min(16383, v));
   const int before = Value(nrpn, -1);
   if (before == v) return;
@@ -119,6 +121,32 @@ void PanelModel::Undo() {
     apply(c.nrpn, c.before, false);
     m_redo.push_back(c);
   } while (g && !m_undo.empty() && m_undo.back().group == g);
+}
+
+std::vector<PanelModel::HistoryStep> PanelModel::UndoHistory(size_t max) const {
+  std::vector<HistoryStep> out;
+  size_t end = m_undo.size();
+  while (end > 0 && out.size() < max) {
+    size_t start = end - 1;
+    const int g = m_undo[start].group;
+    while (g && start > 0 && m_undo[start - 1].group == g) --start;
+    const Change& c = m_undo[start];
+    out.push_back({c.nrpn, c.before, c.after, (int)(end - start)});
+    end = start;
+  }
+  return out;
+}
+
+void PanelModel::SetCompare(bool on) {
+  if (on == m_compare || (on && m_edited.empty())) return;
+  m_compare = on;
+  for (const auto& kv : m_edited) {
+    const int v = on ? LoadedValue(kv.first, -1) : kv.second;
+    if (v < 0 || Value(kv.first, -1) == v) continue;
+    m_values[kv.first] = v;
+    m_pending.emplace_back(kv.first, v);
+  }
+  Rebuild();
 }
 
 void PanelModel::Redo() {
@@ -495,7 +523,7 @@ void PanelModel::Rebuild() {
       }
     }
   }
-  L.edited = !m_edited.empty();
+  L.edited = !m_edited.empty() && !m_compare;   // comparing: the stored rig plays, so the rig shows as stored
   L.mode = m_mode;
   L.tunerValid = m_tuner.valid;
   L.tunerNote = m_tuner.note;

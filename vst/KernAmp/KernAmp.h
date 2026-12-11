@@ -105,6 +105,8 @@ public:
   void ButtonPressed(kernamp::RackButton b) override;
   void RigNameClicked(float x, float y) override;
   void MenuRequested(kernamp::RackMenu what, int arg, float x, float y) override;   // the rig menu on the LCD's rig name
+  void ChainDropped(int from, int to) override;                         // drag between LCD chain boxes: move / swap the effects
+  void KnobTextEntered(kernamp::RackKnob k, const char* text) override;    // right-click a knob > Enter value...
   void ToggleRigManager();
   void ToggleDspInfo();
   void ImportKaos(const std::string& kaosPath);   // the "Import kaos.bin..." step without the file dialog

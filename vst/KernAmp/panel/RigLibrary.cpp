@@ -76,6 +76,18 @@ int CountRigFiles(const std::string& dir) {
 
 int CountIrFiles(const std::string& dir) { return (int)ListIrFiles(dir).size(); }
 
+std::vector<std::string> ListRigFiles(const std::string& dir) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    std::error_code e2;
+    if (it->is_regular_file(e2) && !e2 && isRigFile(it->path()) && it->path().filename().string()[0] != '.') out.push_back(it->path().string());
+  }
+  std::sort(out.begin(), out.end(), [](const std::string& a, const std::string& b) { return lowerCase(a) < lowerCase(b); });
+  return out;
+}
+
 std::vector<std::string> ListIrFiles(const std::string& dir) {
   std::vector<std::string> out;
   std::error_code ec;

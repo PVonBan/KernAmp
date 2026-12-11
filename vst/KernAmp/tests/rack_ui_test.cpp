@@ -1,0 +1,107 @@
+// The approved interface changes of 2026-12-11 that run without firmware or iPlug2: the UNDO history (PanelModel::UndoHistory),
+// A/B compare (PanelModel::SetCompare), the slots an effect may be dragged into (RackEngine::SlotAccepts) and the rig
+// listing behind the library search (ListRigFiles). Type-in values and the drag itself need firmware data: rack_e2e / the Mac.
+#include "panel/Kipr.h"
+#include "panel/PanelModel.h"
+#include "panel/RackEngine.h"
+#include "panel/RigLibrary.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace kernamp;
+namespace fs = std::filesystem;
+using Bytes = std::vector<uint8_t>;
+
+static int g_fail = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); ++g_fail; } } while (0)
+
+static void ev(Bytes& t, const Bytes& p) { t.push_back(0); t.push_back(0xF0); t.push_back((uint8_t)p.size()); t.insert(t.end(), p.begin(), p.end()); }
+static Bytes params(int id, std::initializer_list<int> vals) {
+  Bytes p = {0x00, 0x20, 0x33, 0x02, 0x7F, 0x02, (uint8_t)(id >> 14), (uint8_t)((id >> 7) & 0x7F), (uint8_t)(id & 0x7F)};
+  for (int v : vals) { p.push_back((uint8_t)(v >> 7)); p.push_back((uint8_t)(v & 0x7F)); }
+  p.push_back(0xF7);
+  return p;
+}
+static Bytes rigFile() {
+  Bytes t;
+  ev(t, params(1280, {5, 6, 7}));
+  Bytes f = {'K', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1, 0, 1, 0, 96, 'K', 'T', 'r', 'k'};
+  const uint32_t L = (uint32_t)t.size();
+  for (int s : {24, 16, 8, 0}) f.push_back((uint8_t)(L >> s));
+  f.insert(f.end(), t.begin(), t.end());
+  return f;
+}
+
+int main() {
+  KiprRig rig;
+  std::string err;
+  CHECK(ParseKipr(rigFile(), rig, err));
+  PanelModel pm;
+  pm.SetRig(&rig);
+  CHECK(pm.Value(1280) == 5 && pm.Value(1281) == 6);
+
+  // ---- UNDO history: most recent first; a grouped step counts its changes; merged knob turns are one step
+  pm.SetValue(1280, 9);
+  std::this_thread::sleep_for(std::chrono::milliseconds(1600));   // the next change of 1280 is a new step
+  pm.ApplyValues({{1281, 1}, {1282, 2}}, true);
+  pm.SetValue(1280, 11);
+  auto h = pm.UndoHistory(10);
+  CHECK(h.size() == 3);
+  CHECK(h.size() == 3 && h[0].nrpn == 1280 && h[0].before == 9 && h[0].after == 11 && h[0].changes == 1);
+  CHECK(h.size() == 3 && h[1].nrpn == 1281 && h[1].changes == 2);
+  CHECK(h.size() == 3 && h[2].nrpn == 1280 && h[2].before == 5 && h[2].after == 9);
+  CHECK(pm.UndoHistory(2).size() == 2);
+  // undoing two steps (what the history menu's second line does) leaves the first change
+  pm.Undo(); pm.Undo();
+  CHECK(pm.Value(1280) == 9 && pm.Value(1281) == 6 && pm.Value(1282) == 7);
+  CHECK(pm.UndoHistory(10).size() == 1);
+
+  // ---- A/B compare: the stored values play, the edits stay and come back; editing ends the compare
+  pm.SetValue(1282, 3);
+  (void)pm.TakePendingWrites();
+  CHECK(pm.Edits().count(1280) && pm.Edits().at(1280) == 9 && pm.Edits().count(1282) && pm.Edits().at(1282) == 3);
+  pm.SetCompare(true);
+  CHECK(pm.Comparing() && pm.Value(1280) == 5 && pm.Value(1282) == 7 && pm.Edits().at(1280) == 9);
+  CHECK(!pm.State().lcd.edited);
+  auto w = pm.TakePendingWrites();
+  CHECK(w.size() == 2);   // the two values that differ from the stored rig are sent to the DSP
+  const size_t undoBefore = pm.UndoHistory(50).size();
+  pm.SetCompare(false);
+  CHECK(!pm.Comparing() && pm.Value(1280) == 9 && pm.Value(1282) == 3);
+  CHECK(pm.UndoHistory(50).size() == undoBefore);   // comparing is no undo step
+  pm.SetCompare(true);
+  pm.SetValue(1281, 4);   // an edit while comparing: back to the edits first, then the edit
+  CHECK(!pm.Comparing() && pm.Value(1280) == 9 && pm.Value(1282) == 3 && pm.Value(1281) == 4);
+  pm.SetCompare(true);
+  pm.Undo();              // an undo while comparing: the same
+  CHECK(!pm.Comparing() && pm.Value(1281) == 6 && pm.Value(1280) == 9);
+  pm.SetCompare(true);
+  pm.ClearEdits();        // STORE while comparing stores the edits, not the compare state
+  CHECK(!pm.Comparing() && pm.Value(1280) == 9 && pm.LoadedValue(1280) == 9 && pm.Edits().empty());
+  pm.SetCompare(true);    // nothing edited: nothing to compare
+  CHECK(!pm.Comparing());
+
+  // ---- slots an effect may be dragged into (the module-key menu's type ranges)
+  CHECK(RackEngine::SlotAccepts(Module::StompA, 1) && RackEngine::SlotAccepts(Module::X, 150) && RackEngine::SlotAccepts(Module::Mod, 180));
+  CHECK(RackEngine::SlotAccepts(Module::Delay, 150) && !RackEngine::SlotAccepts(Module::Delay, 1) && !RackEngine::SlotAccepts(Module::Delay, 180));
+  CHECK(RackEngine::SlotAccepts(Module::Reverb, 180) && !RackEngine::SlotAccepts(Module::Reverb, 150));
+  CHECK(RackEngine::SlotAccepts(Module::Delay, 0) && RackEngine::SlotAccepts(Module::Reverb, 0));   // an empty slot fits anywhere
+  CHECK(!RackEngine::SlotAccepts(Module::Amp, 1) && !RackEngine::SlotAccepts(Module::Cab, 1));
+
+  // ---- ListRigFiles: rig files only, no hidden files, sorted by name
+  const fs::path dir = fs::temp_directory_path() / ("rack_ui_test_" + std::to_string(std::rand()));
+  fs::create_directories(dir / "sub");
+  for (const char* n : {"b.kipr", "A.krig", ".hidden.kipr", "c.wav", "sub/d.kipr"}) std::ofstream(dir / n) << "x";
+  const auto files = ListRigFiles(dir.string());
+  CHECK(files.size() == 2 && fs::path(files[0]).filename() == "A.krig" && fs::path(files[1]).filename() == "b.kipr");
+  fs::remove_all(dir);
+
+  std::printf(g_fail ? "rack_ui_test: %d FAILED\n" : "rack_ui_test: all passed\n", g_fail);
+  return g_fail ? 1 : 0;
+}

@@ -216,11 +216,30 @@ void RigManagerView::Open() {
 void RigManagerView::refresh() {
   m_rows = m_engine.BrowseList();
   if (!m_search.empty()) {
-    const std::string q = lower(m_search);
-    m_rows.erase(std::remove_if(m_rows.begin(), m_rows.end(), [&](const std::string& p) {
+    // 2026-12-11 (owner, approved point 5): the search covers every rig folder of the library, not just the one open, and
+    // every text the rig file carries (name, author, amp / cabinet, date, comment and all the extra columns' strings).
+    // Results are sorted by name; the filter chips and the sort order apply to the folder view only.
+    std::vector<std::string> all = m_rows;
+    for (const auto& n : m_tree)
+      if (!n.ir && !n.path.empty())
+        for (auto& p : ListRigFiles(n.path))
+          if (std::find(all.begin(), all.end(), p) == all.end()) all.push_back(std::move(p));
+    // every word of the query has to appear somewhere
+    std::vector<std::string> words;
+    {
+      std::string w;
+      for (char c : lower(m_search) + " ") { if (c == ' ') { if (!w.empty()) words.push_back(w); w.clear(); } else w += c; }
+    }
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string& p) {
       const auto& r = m_engine.Info(p);
-      return lower(r.name + " " + r.author + " " + r.amp + " " + baseName(p)).find(q) == std::string::npos;
-    }), m_rows.end());
+      std::string hay = r.name + " " + r.author + " " + r.amp + " " + r.date + " " + r.comment + " " + baseName(p);
+      for (const auto& kv : r.str) hay += " " + kv.second;
+      hay = lower(hay);
+      for (const auto& w : words) if (hay.find(w) == std::string::npos) return true;
+      return false;
+    }), all.end());
+    std::stable_sort(all.begin(), all.end(), [&](const std::string& a, const std::string& b) { return lower(m_engine.Info(a).name) < lower(m_engine.Info(b).name); });
+    m_rows = std::move(all);
   }
   m_scroll = std::max(0, std::min(m_scroll, (int)m_rows.size() - visibleRows()));
   if (m_sel >= (int)m_rows.size()) m_sel = (int)m_rows.size() - 1;
@@ -268,7 +287,9 @@ void RigManagerView::Draw(IGraphics& g) {
   g.DrawText(title, "Rig Manager", IRECT(head.L + kPad, head.T, head.L + 160, head.B));
   const std::string& cur = m_engine.Settings().rigPath;
   const std::string folderPath = m_irMode ? m_irFolder : m_engine.BrowseFolder();
-  const std::string folder = folderPath.empty() ? std::string("(no rig folder -- add one with Add Folder...)") : folderPath;
+  // searching rigs covers every folder of the library (refresh): the header says so instead of naming the open folder
+  const std::string folder = !m_irMode && !m_search.empty() ? std::string("Search in all folders: \"") + m_search + "\""
+                           : folderPath.empty() ? std::string("(no rig folder -- add one with Add Folder...)") : folderPath;
   g.DrawText(dim, (folder + "   " + std::to_string(shownRows().size()) + (m_irMode ? " impulse responses" : " rigs") + (m_note.empty() ? "" : "   |   " + m_note)).c_str(),
              IRECT(head.L + 130, head.T, importRect().L - 10, head.B));
   const IRECT ir = importRect();
@@ -278,7 +299,7 @@ void RigManagerView::Draw(IGraphics& g) {
   const IRECT sr = searchRect();
   g.FillRoundRect(IColor(255, 12, 13, 15), sr, 4.f);
   g.DrawRoundRect(kLine, sr, 4.f);
-  g.DrawText(m_search.empty() ? dim : txt, m_search.empty() ? "Search name, author, amp..." : m_search.c_str(), sr.GetPadded(-8.f));
+  g.DrawText(m_search.empty() ? dim : txt, m_search.empty() ? "Search all folders: name, author, amp, cab..." : m_search.c_str(), sr.GetPadded(-8.f));
   const IRECT cr = closeRect();
   g.FillRoundRect(IColor(255, 44, 47, 53), cr, 4.f);
   g.DrawLine(kText, cr.L + 8, cr.T + 8, cr.R - 8, cr.B - 8, nullptr, 1.5f);
