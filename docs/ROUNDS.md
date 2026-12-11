@@ -1,0 +1,58 @@
+# KernAmp work rounds (owner decisions 2026-12-11, 1:16 PM and 1:24 PM ET)
+
+Every round's chat:
+- Runs unattended to the end: makes decisions instead of asking, reports them; fixes whatever blocks it (build, CI, tooling,
+  machine set-up) instead of stopping; keeps going until every item on its list is done and tested.
+- Works on its own branch from `release/2026-12-11` (after the previous round's merge for B and C), merges back into
+  `release/2026-12-11` when its tests pass. No push to `master`, no tag, no release.
+- Firmware is only on the M1 (`~/Library/Application Support/KernAmp/Firmware/14.2.2`): engine checks run there through
+  dci-recorder8 `tools/mac-run.sh '<cmd>' main <min> dci-mac-studio`, built with the Command Line Tools (dci-core
+  `skills/dci-shared-techniques/mac-building.md`, "Building an App on the M1 without the Xcode licence"). POLICY line:
+  heavy runs on the M1 instead of the Xeon PC, because the PC has no firmware.
+- Identity gate for engine changes: `dsp_bench` 10 s, block 512, best of 3, 4 rigs; out.raw MD5 must stay
+  6505 #2 70e1e89c798f8d011eb919c58bae0e49, Value Crunch #1 c68298aef20e97f127663ea3623b6aac,
+  Sold S+L+O crunch 53ffc8021be2ac2d6b406a6d7c91eafb, High Watt crunchy 4b1e38f2e4bc81253dc1a87d27863e95
+  (template: the M1 job in docs/OPTIMIZATION_PLAN.md "Results 2026-12-11"). Speed work is kept only if bit-identical and faster.
+- Listening: Claude cannot listen. A change that alters the sound is measured (level, spectrum, null depth against the
+  reference) and, if the difference is above about -60 dB, ships as an option OFF by default; the owner listens once at
+  the end of all rounds. Measurement never waits for the owner.
+- At the end: install the App and VST3 on the M1 as new bundles (never in place), run the UI test driver
+  (`vst/KernAmp/tests/uitest`), update AGENTS.md, write the hand-off below, report with ET times, CHAT / MODEL lines.
+
+## Round A (Opus): correctness
+1. Report the plug-in's latency to the host (DSP 193 frames at 44.1 kHz, 129 in Live mode, plus the host-rate resampler's
+   delay at other rates; update when Live mode or the sample rate changes).
+2. JIT: invalidate compiled blocks when X / Y writes land on bridged P addresses holding compiled code (the start-up
+   linker at P:$19F2 and rig-load writes), so `jitAfterFrame = 8000` can go and the 6505 #2 JIT-vs-interpreter residue
+   on rig load (about -43 dB) disappears. Prove JIT = interpreter bit for bit on the 4 rigs plus a 14.2.1 Crunch.
+
+## Round B (Opus), after A: emulation fidelity and small gaps
+1. DSP clock: find what PCTL / clock the ARM sets at run time (profiler.bin, "updated f_dsp" log string) and emulate it;
+   measure the effect; option OFF by default if the sound changes.
+2. Confirm the guessed behaviours from the ARM firmware (time box 2 h each, then decide and document): pedal links and
+   the ResetVolumePedal threshold, effect buttons Toggle / Thru (Pedals::PedalMatrix), StompMuteTail on CC 26 / 28,
+   discrete parameters switching at the Morph mid-point, DLY / REV type ranges 145-166 / 177-193, colours for types
+   outside the 183-entry table. Fix the code where it was wrong.
+3. Small gaps: send the fixed-effects block (640-680) and func 6 events if the ARM sends them; write the converted v3
+   profile blobs back on STORE; the Live-mode output jump (firmware re-scheduling a block); keep the looper through
+   engine rebuilds; the HAL gain requests during profiling (16324 ...) acted on; read the DSP's tuner result over SHI
+   instead of the plug-in's own detector. Not in scope: the second DSP core, S/PDIF.
+
+## Round C (Opus), after B: speed
+1. Peripheral emulation (ESAI clock, execTX / execRX, interrupt dispatch, about 15 %).
+2. Frame-sync waits: 24 stops per frame at P:$893; handle the spin inside the engine.
+3. Rig change at small buffers: worst block within a 32-frame buffer's budget.
+4. Each instance's DSP on its own thread (host parameter / setting, OFF by default, one buffer of added latency,
+   reported to the host); measure series instances on one track before / after.
+
+## Round D (Sonnet), parallel to A-C: interface
+Right-click menus for Morph, effect buttons I-IIII (left click), SYSTEM / QUICK / INPUT / OUTPUT, the status bar;
+hover tooltips; IR crossfade on switching and IR audition; undo for rig changes; rig drag between folders tested on a
+scratch folder. Branch from `release/2026-12-11`, merge back at the end (merge origin first: rounds A-C may have landed).
+
+## Later rounds
+Windows build and test, then Linux (iPlug2 Linux branch time-boxed first), then maintenance (firmware version table,
+dsp56300 resync, firmware-free regression test). Contribution PR 4 (click menus and approved UI) after the owner's
+hand check.
+
+## Hand-off (each round appends one line: date, round, done, branch tip, open items)
