@@ -138,12 +138,38 @@ void RigManagerView::addFolder() {
   WDL_String dir;
   GetUI()->PromptForDirectory(dir);
   if (dir.GetLength() == 0) return;   // cancelled
+  addFolderPath(dir.Get());
+}
+void RigManagerView::addFolderPath(const std::string& dir) {
   std::vector<std::string> list = SplitLocations(m_getLocations ? m_getLocations() : std::string());
-  if (!AddLocation(list, dir.Get())) { m_note = "that folder is already in the library"; SetDirty(false); return; }
+  if (!AddLocation(list, dir)) { m_note = "that folder is already in the library"; SetDirty(false); return; }
   if (m_setLocations) m_setLocations(JoinLocations(list));
-  m_note = "added " + LocationLabel(dir.Get());
+  m_note = "added " + LocationLabel(dir);
   rebuildTree();
   selectFolder(list.back());
+}
+
+// Test driver (UI test script): a drag of list row `row` onto the folder `folder` in the tree, through the real mouse handlers
+// (press on the row, move past the drag threshold, release over the folder's tree row). Alt = copy. Returns false when the
+// row or the folder is not on screen.
+bool RigManagerView::TestDrag(int row, const std::string& folder, bool alt) {
+  const IRECT lr = listRect();
+  const int vis = row - m_scroll;
+  if (row < 0 || row >= (int)shownRows().size() || vis < 0) return false;
+  int ti = -1;
+  for (size_t i = 0; i < m_tree.size(); ++i) if (m_tree[i].path == folder) { ti = (int)i; break; }
+  if (ti < 0) return false;
+  const IRECT tr = treeRect();
+  const float ty = tr.T + (float)(ti - m_treeScroll) * kTreeRowH + kTreeRowH / 2.f;
+  if (ty < tr.T || ty > tr.B) return false;
+  const float rx = lr.L + kStarW + 40.f, ry = lr.T + (float)vis * kRowH + kRowH / 2.f, tx = tr.L + 30.f;
+  IMouseMod m;
+  OnMouseDown(rx, ry, m);
+  OnMouseDrag(rx + 20.f, ry + 4.f, 20.f, 4.f, m);
+  OnMouseDrag(tx, ty, tx - rx - 20.f, ty - ry - 4.f, m);
+  m.A = alt;
+  OnMouseUp(tx, ty, m);
+  return true;
 }
 void RigManagerView::addIrFolder() {
   WDL_String dir;

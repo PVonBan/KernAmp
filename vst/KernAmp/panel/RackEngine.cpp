@@ -2930,14 +2930,14 @@ float RackEngine::ButtonLight(RackButton b) const {
       return fw && !L.softButton[(size_t)((int)b - (int)B::Soft1)].empty() ? 1.f : 0.f;
     case B::Exit: return fw && (!L.home || L.dialog) ? 1.f : 0.f;
     case B::Store: return CanStore() || CanStoreSlot() ? 1.f : 0.f;
-    case B::Undo: return m_panel.CanUndo() || (Mode() == 2 && !m_rigBack.empty()) ? 1.f : 0.f;
+    case B::Undo: return m_panel.CanUndo() ? 1.f : 0.f;   // the rig history works from the key without lighting it (rack_e2e: UNDO stays dark on the rig page)
     case B::Copy: return m_haveRig && (L.home || kindOf(m_panel.OpenModule()) != ClipKind::None) && !L.dialog ? 1.f : 0.f;
     case B::Paste: return CanPaste() && !L.dialog ? 1.f : 0.f;
     case B::Lock: return !L.home && kindOf(m_panel.OpenModule()) != ClipKind::None ? 1.f : 0.f;
     case B::Stomps: return fw && nrpn("Effects/StompEffects/Mute") >= 0 ? 1.f : 0.f;
     case B::Stack: return fw && nrpn("Stack/Mute") >= 0 ? 1.f : 0.f;
     case B::Effects: return fw && nrpn("Effects/Mute") >= 0 ? 1.f : 0.f;
-    case B::Redo: return m_panel.CanRedo() || (Mode() == 2 && !m_rigFwd.empty()) ? 1.f : 0.f;
+    case B::Redo: return m_panel.CanRedo() ? 1.f : 0.f;
     case B::OnOff: return m_panel.CanToggleOnOff() ? 1.f : 0.f;
     case B::PageLeft: return fw && !L.home && L.page > 0 ? 1.f : 0.f;
     case B::PageRight: return fw && !L.home && L.page + 1 < L.pages ? 1.f : 0.f;

@@ -2055,6 +2055,11 @@ void KernAmp::DumpUiTestState(const std::string& name)
     o << "tooltip " << (pn ? pn->TooltipShown() : std::string()) << "\n";
   }
   o << "ir.active " << ActiveIr() << "\nir.audition " << (mIrAudition ? "1 " + mIrAuditionBase : std::string("0")) << "\nir.state " << IrForState() << "\n";
+  {
+    IGraphics* gr = GetUI();
+    auto* rv = gr ? dynamic_cast<kernamp::RigManagerView*>(gr->GetControlWithTag(kCtrlRigMgr)) : nullptr;
+    if (rv) { o << "rm.note " << rv->Note() << "\nrm.rows " << rv->RigRowCount() << "\n"; for (int i = 0; i < rv->RigRowCount() && i < 40; ++i) o << "rm.row " << rv->RigRowPath(i) << "\n"; }
+  }
   o << "rig.back " << mRack.RigBackCount() << " rig.fwd " << mRack.RigForwardCount() << "\n";
   o << "morph " << (mRack.MorphHasTargets() ? 1 : 0) << " " << (mRack.MorphMomentary() ? "held" : "toggle") << "\n";
   for (int i = 0; i < 4; ++i) o << "lcd.soft" << i << " " << L.softButton[(size_t)i] << (L.softButtonOn[(size_t)i] ? " [on]" : "") << "\n";
@@ -2091,9 +2096,13 @@ void KernAmp::RunUiTestStep()
   if (cmd == "click") { in >> x >> y; target->OnMouseDown(x, y, mod); target->OnMouseUp(x, y, mod); }
   else if (cmd == "rclick") { in >> x >> y; mod.R = true; target->OnMouseDown(x, y, mod); target->OnMouseUp(x, y, mod); }   // right click (menus)
   else if (cmd == "hover") { in >> x >> y; panel->ForceTooltip(x, y); }                // the tooltip bubble as it shows after the delay
-  else if (cmd == "menu")   // writes the last native menu's entries (mTestMenu) to menu.txt: one line each
+  else if (cmd == "morphmenu") { ShowMorphMenu(0, 0); }                 // the bottom bar's menus (no mouse hit-test: they are IControls outside the panel)
+  else if (cmd == "statusmenu") { ShowStatusMenu(0, 0); }
+  else if (cmd == "fxmenu") { int i = 0; in >> i; ShowEffectButtonMenu(i, 0, 0); }
+  else if (cmd == "menu")   // menu [name]: writes the last native menu's entries (mTestMenu) to <name>.txt (default menu.txt): one line each
   {
-    std::ofstream o(mUiTestDir + "menu.txt");
+    std::string n; in >> n;
+    std::ofstream o(mUiTestDir + (n.empty() ? "menu" : n) + ".txt");
     o << "menu " << mTestMenuName << "\n" << kernamp::MenuToText(mTestMenu);
   }
   else if (cmd == "pick")   // runs the entry with this label (exact, else prefix), as a click in the native menu would
@@ -2110,6 +2119,19 @@ void KernAmp::RunUiTestStep()
   else if (cmd == "audition") { int r = 0; in >> r; if (rigMgr) rigMgr->TestAuditionRow(r); }   // the Audition button / Space on an IR row
   else if (cmd == "irload") { int r = 0; in >> r; if (rigMgr) rigMgr->TestLoadIrRow(r); }       // a click on an IR row
   else if (cmd == "irstop") { StopIrAudition(); }
+  else if (cmd == "rmaddfolder") { std::string p; std::getline(in >> std::ws, p); if (rigMgr) rigMgr->TestAddFolder(p); }   // "Add Folder..." with a path
+  else if (cmd == "rmfolder") { std::string p; std::getline(in >> std::ws, p); if (rigMgr) rigMgr->TestSelectFolder(p); }    // a click on a folder
+  else if (cmd == "rmdrag")   // rmdrag <row> [alt] <folder>: drag a list row onto a folder in the tree (Alt = copy)
+  {
+    int row = 0; std::string w, p;
+    in >> row >> w;
+    bool alt = w == "alt";
+    if (alt) in >> w;
+    std::getline(in, p);
+    p = w + p;
+    const bool ok = rigMgr && rigMgr->TestDrag(row, p, alt);
+    std::ofstream(mUiTestDir + "rmdrag.txt") << (ok ? "ok" : "not on screen") << "\n";
+  }
   else if (cmd == "rigmgr") { ToggleRigManager(); }   // the "Rig Manager" button
   else if (cmd == "dspinfo") { ToggleDspInfo(); }     // the "DSP Info" button
   else if (cmd == "rmlink") { ToggleRmLink(); }       // the "RM Link" button

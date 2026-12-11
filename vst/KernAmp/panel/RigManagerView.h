@@ -67,6 +67,11 @@ class RigManagerView : public iplug::igraphics::IControl {
   void TestAuditionRow(int row) { auditionIrRow(row); }
   void TestLoadIrRow(int row) { loadIrRow(row); }
   void TestSelectIrFolder(const std::string& dir) { selectIrFolder(dir); }
+  void TestAddFolder(const std::string& dir) { addFolderPath(dir); }
+  void TestSelectFolder(const std::string& dir) { selectFolder(dir); }
+  bool TestDrag(int row, const std::string& folder, bool alt);
+  int RigRowCount() const { return (int)m_rows.size(); }
+  std::string RigRowPath(int row) const { return row >= 0 && row < (int)m_rows.size() ? m_rows[(size_t)row] : std::string(); }
   const std::string& Note() const { return m_note; }
   // `getLocations` / `setLocations`: the user's added library folders as stored in the config ('|' joined); the
   // plug-in saves config.json in setLocations.
@@ -125,6 +130,7 @@ class RigManagerView : public iplug::igraphics::IControl {
   void showColumnMenu(float x, float y);
   void saveColumns();
   void addIrFolder();
+  void addFolderPath(const std::string& dir);
   void selectIrFolder(const std::string& dir);
   void refreshIr();
   void loadIrRow(int row);
