@@ -15,6 +15,34 @@ interface for software use. The 10-15 % figure is unmeasured; the profile below 
 | ~17 % | `KemperCore::renderBlock` loop itself | per-block checks: first change below |
 | ~15 % | Peripheral emulation (ESAI clock, interrupts) | in the vendored engine; second phase |
 
+## Results 2026-12-11 (M1 Max, owner's 14.2.2 MK2 firmware already on the Mac, Command Line Tools build)
+The PC was not reachable with the firmware, but the M1 already had it (`~/Library/Application Support/KernAmp/Firmware/
+14.2.2`), and its command-line compiler works without the Xcode licence (`DEVELOPER_DIR=/Library/Developer/
+CommandLineTools`, Unix Makefiles, Release, arm64). Nothing left the Mac but timings and MD5s. `dsp_bench`, 10 s, block
+512, best of 3, four rigs (Pea V 6505 #2, Value Crunch #1, Sold S+L+O crunch, High Watt crunchy); out.raw MD5 identical to
+55539bb on all four after every step kept:
+
+| Step | 6505 #2 | Value Crunch #1 | Sold S+L+O | High Watt |
+|---|---|---|---|---|
+| 55539bb | 5.41x | 4.77x | 5.34x | 5.26x |
+| renderBlock bisect-switch hoist (947d7d6) | 5.37x | 4.79x | 5.37x | 5.20x |
+| + FIR MAC kernel on (841e84a) | 6.39x | 5.65x | 6.37x | 6.31x |
+| + JIT spin skip full step, renderBlock fast path (e5c0888) | **7.01x** | **6.23x** | **6.97x** | **6.82x** |
+
++30 % real-time headroom per instance, bit-identical. Kept and on by default: the FIR kernel (`jitMacKernel`), the full-step
+spin skip (`jitSkipFullStep`), the renderBlock fast path (`KERNAMP_NOFASTLOOP=1` for A/B).
+Plug-in side (declared changes, x86_64 measurements, tests pass): host-rate resampler 2.2x faster (48 kHz path: silent
+Return / Send channels skipped exactly, four partial sums; `resampler_test` 24/24); IR cabinet convolver ~4x faster (two
+partition sizes 128 / 2048, split spectra, vectorized direct part; `ir_convolver_test` passes; 1 s stereo IR 9 % -> ~2.5 %
+of a core).
+Not taken (measured, no gain, reverted): skipping the TFS-set half of the frame-sync wait in renderBlock (P:$891; the JIT's
+own skip already stops at the event: same 150 passes per frame); an IPR-field lookup table in isInterruptMasked (noise).
+Measured facts for the next round (post-load, 6505 #2): ~78 renderBlock passes per frame, 24 of them at the frame-sync
+spin P:$893 (one per peripheral event / interrupt), 7 at the input stage DO loop P:$4F2E; peripheral events 16 per frame
+(8 ESAI slots, 8 timer). Line profile after the fast path: FIR kernel ~8 %, ESAI clock / execTX / execRX ~10 %, interrupt
+dispatch ~5 %, mode-change check ~2 %, the rest JIT code. Tools added: dsp_bench passes per frame + PC histogram
+(`KERNAMP_PCHIST=1`), `KERNAMP_DISASM=lo-hi`, a `-DKERNAMP_PERIPH_STATS` build (next-event source, spin-skip stats).
+
 ## Done here, without firmware (nothing sent to the Mac or the PC)
 1. Engine unit tests (`dsp56kTestRunner`, Linux x86-64, Release): baseline passes (10.8 s).
 2. `renderBlock`: the JITINTERP / JITFIXDO bisect-switch checks are decided once per call. When neither switch is set
