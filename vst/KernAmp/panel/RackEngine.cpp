@@ -461,6 +461,9 @@ void RackEngine::warm() {
   // warm-up: right after boot the first rig load writes the transmit ring late (research/AGENTS.md, a few dozen
   // early samples at -126 dBFS would not be final), and the warm-up's output is thrown away anyway.
   cfg.outputLookahead = 0;
+  // the DSP clock model (KemperCoreConfig::realDspClock, round B): off unless KERNAMP_REALCLOCK=1 (measurement)
+  static const bool realClock = [] { const char* e = std::getenv("KERNAMP_REALCLOCK"); return e && *e == '1'; }();
+  cfg.realDspClock = realClock;
   m_core = std::make_unique<KemperCore>(cfg);
   if (!m_core->boot()) { m_core.reset(); m_status.store(kFailed); return; }
 

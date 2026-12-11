@@ -102,6 +102,27 @@ struct KemperCoreConfig {
     // (should stay 0 after the first rig load). Firmware-specific: 14.2.x ring layout; falls back to the live
     // sample when the transmit interrupt / r7 ring is not recognised.
     size_t outputLookahead = 0;
+
+    // DSP clock model (2026-12-11, round B). The firmware's own start-up code (P:$807-$80D, the code at the fast-boot
+    // entry) writes PCTL = $09205A to X:$FFFF7D, and so does the first boot loader the ARM sends ($0B60B0 there); the ARM
+    // (arm/dsp/dsp.c, "updated f_dsp: ptcl=..., f_in=...") computes f_dsp = 27 MHz * NF / (NR * NO) from it, i.e. a 27 MHz
+    // reference: 27 MHz * 91 / 10 = 245.7 MHz. The ARM also has a set-PCTL command (dspsetRAMParam X:$FFFF7D, written
+    // twice: PEN clear, then set) but no constant for it in the program: it only re-writes a value it is handed.
+    // realDspClock = false (the default, what every verification so far used): 24.576 MHz reference, ESAI slot
+    // period = f / 96000 instructions (the emulator's 48 kHz stereo assumption) -> 2329 instructions per slot after the
+    // firmware's PCTL write. realDspClock = true: 27 MHz reference, a slot every f / (44100 * 8) DSP cycles (TDM8 at
+    // 44.1 kHz: 696 cycles per slot, 5571 per frame, what the chip has), paced by the emulator's cycle counter instead
+    // of its instruction counter. Measured in docs/ROUNDS.md (round B hand-off); OFF by default.
+    bool realDspClock = false;
+};
+
+// The emulated DSP clock as it stands (PCTL, reference, resulting speed, slot period in instructions or cycles)
+struct KemperClockInfo {
+    uint32_t pctl = 0;
+    uint32_t extalHz = 0;
+    uint64_t speedHz = 0;
+    uint32_t slotPeriod = 0;
+    bool     cycles = false;   // slotPeriod counts DSP cycles (realDspClock), not instructions
 };
 
 // Hooks: raw function pointers + opaque context. RT-safe (no std::function).
@@ -196,6 +217,7 @@ public:
     uint64_t instructionCounter() const;
     // JIT blocks recompiled because their code in shared RAM had been rewritten (JitConfig::guardBridgedCode)
     uint64_t staleCodeRecompiles() const;
+    KemperClockInfo clockInfo() const;
 
     // Register snapshot for diagnostics / ENDREGS
     struct Registers {

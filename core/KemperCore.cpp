@@ -144,6 +144,24 @@ struct KemperCore::Impl {
     }
 
     void installEsaiCallbacks();
+
+    // The reference clock and the reset PCTL, before the firmware runs (KemperCoreConfig::realDspClock). The firmware
+    // writes its own PCTL ($09205A) at P:$80C; EsxiClock recomputes the slot period from it either way.
+    // Default: DSP56720 CGM reset value 0x2B60C2 (PINIT=1) on a 24.576 MHz reference => 199.68 MHz, 2080 per slot,
+    // then 223.6 MHz / 2329 per slot once the firmware's PCTL lands (slot period = f / 96000, in instructions).
+    void setupClock() {
+        auto& c = pX.getEsaiClock();
+        if (cfg.realDspClock) {
+            // the ARM's own reference (arm/dsp/dsp.c reads PCTL back and reports 27 MHz * NF / (NR * NO)); TDM8 at
+            // 44.1 kHz: EsxiClock's period is (f / samplerate) >> 1, so samplerate 176400 gives f / 352800 per slot
+            c.setExternalClockFrequency(27000000);
+            c.setSamplerate(176400);
+            c.setClockSource(dsp56k::EsxiClock::ClockSource::Cycles);
+        } else {
+            c.setExternalClockFrequency(24576000);
+        }
+        c.setPCTL(0x2B60C2);
+    }
     void configureJit();
     void feedRigBytes();  // called from renderBlock to pace SHI injection
 };
@@ -438,10 +456,7 @@ bool KemperCore::boot()
     auto& d = *m_impl;
     d.dsp.resetHW();
 
-    // DSP56720 CGM: 24.576 MHz EXTAL crystal, PCTL reset value 0x2B60C2 (PINIT=1)
-    // => Fout = 24.576 MHz * 195 / (12 * 2) = 199.68 MHz, cyclesPerSample = 2080
-    d.pX.getEsaiClock().setExternalClockFrequency(24576000);
-    d.pX.getEsaiClock().setPCTL(0x2B60C2);
+    d.setupClock();
 
     if (!d.cfg.segDir.empty()) {
         // std::filesystem, not dirent.h -- this must build on both the Linux harness and MSVC
@@ -527,9 +542,7 @@ bool KemperCore::bootFromBuffers(const KemperSegment* segs, size_t count)
     auto& d = *m_impl;
     d.dsp.resetHW();
 
-    // DSP56720 CGM: 24.576 MHz EXTAL crystal, PCTL reset value 0x2B60C2 (PINIT=1)
-    d.pX.getEsaiClock().setExternalClockFrequency(24576000);
-    d.pX.getEsaiClock().setPCTL(0x2B60C2);
+    d.setupClock();
 
     int64_t maxP = -1;
     for (size_t i = 0; i < count; ++i)
@@ -840,6 +853,17 @@ void KemperCore::setOutputLookahead(size_t n) {
 }
 size_t KemperCore::outputLookahead() const { return m_impl->cfg.outputLookahead; }
 uint64_t KemperCore::staleCodeRecompiles() const { return m_impl->dsp.getJit().getStaleCodeCount(); }
+
+KemperClockInfo KemperCore::clockInfo() const {
+    const auto& c = m_impl->pX.getEsaiClock();
+    KemperClockInfo i;
+    i.pctl = c.getPCTL();
+    i.extalHz = c.getExternalClockFrequency();
+    i.speedHz = c.getSpeedInHz();
+    i.slotPeriod = c.getCyclesPerSample();
+    i.cycles = c.getClockSource() == dsp56k::EsxiClock::ClockSource::Cycles;
+    return i;
+}
 uint64_t KemperCore::lookaheadMismatches() const { return m_impl->laMismatches; }
 uint64_t KemperCore::lookaheadFallbacks() const { return m_impl->laFallbacks; }
 void KemperCore::setHooks(const KemperCoreHooks& h) { m_impl->hooks = h; }

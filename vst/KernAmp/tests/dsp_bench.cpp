@@ -88,6 +88,9 @@ int main(int argc, char** argv) {
   if (KemperCore* c = e.BeginBlock(true)) {   // measurement: loop passes per frame and the PCs they end at (KERNAMP_PCHIST=1)
     const double fr = (double)(c->frameCount() - frame0);
     printf("renderBlock passes %.1f per frame\n", fr > 0 ? (double)c->loopPasses() / fr : 0.0);
+    const KemperClockInfo ck = c->clockInfo();
+    printf("DSP clock: PCTL $%06X, reference %.3f MHz, %.2f MHz, slot every %u %s\n", ck.pctl, ck.extalHz / 1e6, ck.speedHz / 1e6,
+           ck.slotPeriod, ck.cycles ? "cycles" : "instructions");
     printf("JIT blocks recompiled for rewritten shared-RAM code: %llu (jitAfterFrame %d)\n", (unsigned long long)c->staleCodeRecompiles(),
            RackEngine::GetDspConfig().jitAfterFrame);
     const auto h = c->pcHistogram();
