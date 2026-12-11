@@ -88,6 +88,13 @@ namespace dsp56k
 		skipToFrameSync(_dsp, p->getEsaiClock().getRemainingInstructionsUntil<ExpectedValue>(flag));
 	}
 
+	// Fork (KernAmp, 2026-12-11, round C): what the JIT block of `brclr #TFS,x:<<$ffffb3,*` calls first, for a caller that
+	// runs such a spin pass without the block (KemperCore::renderBlock's native frame-sync spin, see there)
+	void dspSkipToEsaiTransmitFrameSync(DSP* _dsp)
+	{
+		callDspSkipToEsaiSlot<true, Esai::M_TFS>(_dsp);
+	}
+
 	template<bool ExpectedValue, uint32_t EssiIndex, TWord Bit>
 	void callDspSkipToEssiSlot(DSP* _dsp)
 	{

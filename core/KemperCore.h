@@ -65,6 +65,14 @@ struct KemperCoreConfig {
     // recompiled nothing, output bit-identical with it on or off, speed the same (M1, best of 5, within 0.3 %). On because it
     // is free and closes a real hole (UnitTests::bridgedCodeWrittenThroughXY). KERNAMP_CODEGUARD=0 / 1 overrides.
     bool jitGuardBridgedCode = true;
+    // idle timers ask for no peripheral updates (dsp56k::Timers::setSkipWhenIdle, 2026-12-11, round C): the firmware never
+    // enables a timer, and their 2048-instruction updates were half of all peripheral events. KERNAMP_TIMERSKIP=0 / 1 overrides.
+    bool timersSkipIdle = true;
+    // the JIT's optimizer pass (dsp56k::JitConfig::enableOptimizer; KERNAMP_JITOPT=0 turns it off for a measurement)
+    bool jitOptimizer = true;
+    // for a second after a live rig change, new JIT blocks are compiled without the optimizer pass (round C, 2026-12-11; see
+    // KemperCore::sendSysEx). KERNAMP_LIGHTCHANGE=0 / 1 overrides.
+    bool jitLightCompileOnRigChange = true;
     std::vector<uint32_t> jitFixDo;        // default: {0x2f64}
     uint32_t jitInterpLo = 0, jitInterpHi = 0;
 
@@ -188,6 +196,7 @@ public:
     // measurement: passes of renderBlock's loop (one per JIT block run) since boot, and with KERNAMP_PCHIST=1 the PCs
     // the passes ended at, most frequent first
     uint64_t loopPasses() const;
+    uint64_t nativeSpinPasses() const;   // of those, frame-sync spin passes run without the JIT block (round C)
     void resetMeasurement();   // loop passes and the PC histogram start over (a benchmark leaves out the warm-up)
     std::vector<std::pair<uint32_t, uint64_t>> pcHistogram() const;
 
@@ -219,6 +228,7 @@ public:
     uint64_t instructionCounter() const;
     // JIT blocks recompiled because their code in shared RAM had been rewritten (JitConfig::guardBridgedCode)
     uint64_t staleCodeRecompiles() const;
+    uint64_t jitBlocksCreated() const;   // measurement: JIT blocks generated since boot (round C)
     KemperClockInfo clockInfo() const;
 
     // Register snapshot for diagnostics / ENDREGS

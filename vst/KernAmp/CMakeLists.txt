@@ -94,6 +94,8 @@ iplug_add_plugin(${PROJECT_NAME}
     KernAmp.cpp
     HostRate.cpp
     HostRate.h
+    DspPipeline.cpp
+    DspPipeline.h
     IrConvolver.cpp
     IrConvolver.h
     Dsp24.h
@@ -192,6 +194,16 @@ if(MSVC)
   target_compile_definitions(dsp_bench PRIVATE _USE_MATH_DEFINES NOMINMAX)
 endif()
 
+# DSP thread (round C): the pipeline's output = the direct output delayed by its latency, any buffer sizes. No data needed.
+add_executable(dsp_pipeline_test tests/dsp_pipeline_test.cpp DspPipeline.cpp)
+target_include_directories(dsp_pipeline_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(dsp_pipeline_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+find_package(Threads REQUIRED)
+target_link_libraries(dsp_pipeline_test PRIVATE Threads::Threads)
+if(MSVC)
+  set_property(TARGET dsp_pipeline_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 # Host rate <-> 44.1 kHz conversion (HostRate.cpp): response, aliasing, imaging, block-size independence. No data needed.
 add_executable(resampler_test tests/resampler_test.cpp HostRate.cpp)
 target_include_directories(resampler_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -222,6 +234,16 @@ add_executable(multi_e2e tests/multi_e2e.cpp panel/RackEngine.cpp)
 target_link_libraries(multi_e2e PRIVATE kernamp_panel kempercore_z)
 target_include_directories(multi_e2e PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(multi_e2e PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+
+# N instances in series on one thread, without / with the DSP thread (round C; BYOF data required at run time).
+add_executable(series_bench tests/series_bench.cpp panel/RackEngine.cpp DspPipeline.cpp)
+target_link_libraries(series_bench PRIVATE kernamp_panel kempercore_z Threads::Threads)
+target_include_directories(series_bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(series_bench PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+if(MSVC)
+  set_property(TARGET series_bench PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_definitions(series_bench PRIVATE _USE_MATH_DEFINES NOMINMAX)
+endif()
 
 # JIT vs interpreter side by side, memory compared every few frames: where the JIT drifts (BYOF data required at run time).
 add_executable(jit_vs_interp tests/jit_vs_interp.cpp)

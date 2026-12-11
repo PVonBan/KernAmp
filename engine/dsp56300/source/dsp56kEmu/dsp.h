@@ -279,6 +279,16 @@ namespace dsp56k
 		{
 			m_interruptFunc(this);
 
+			execJitBlock();
+		}
+
+		// Fork (KernAmp, 2026-12-11, round C): the two halves of execJit, for a caller that runs a known block without the
+		// JIT (KemperCore::renderBlock's frame-sync spin): the interrupt function (peripherals, a pending interrupt), and
+		// the block at the PC
+		ASMJIT_FORCE_INLINE void execInterruptFunc() noexcept { m_interruptFunc(this); }
+
+		ASMJIT_FORCE_INLINE void execJitBlock() noexcept
+		{
 			const auto pc = getPC().toWord();
 			LOGJITPC(pc);
 			// must go through the trampoline: it establishes regDspPtr, which blocks no longer set up

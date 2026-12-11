@@ -149,6 +149,7 @@ namespace dsp56k
 //		LOG("Create @ " << HEX(_pc));// << std::endl << cacheEntry.block->getDisasm());
 
 		ensureCacheSize(_pc, _pc+1);
+		m_jit.countBlockCreated();
 
 		if(!makeRoomForFirstInstruction(_pc))
 		{

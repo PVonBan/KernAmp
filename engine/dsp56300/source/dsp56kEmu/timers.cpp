@@ -18,6 +18,19 @@ namespace dsp56k
 		// If the timer runs on internal clock, the frequency is DSP / 2
 		const auto clock = *m_dspInstructionCounter;
 
+		/*	Fork (KernAmp, 2026-12-11, round C): no timer enabled, nothing to count. Before, the timers asked to be run every
+			update interval (2048 instructions) whether a timer ran or not: on the Kemper firmware, which never enables one,
+			that was half of all peripheral events (8 per 44.1 kHz frame, next to the 8 ESAI slots) and each one also ended a
+			pass of the frame-sync wait. Now they ask for nothing until a timer is enabled; the count of an enabled timer starts
+			at its enable (writeTCSR below sets the clock), where before it also got the time since the last idle update. The
+			ESAI events land on the same instructions either way (their targets are absolute), so the output is unchanged
+			(M1 identity gate, AGENTS.md). Timers::setSkipWhenIdle(false) restores the old schedule (KERNAMP_TIMERSKIP=0). */
+		if(m_skipWhenIdle && !(m_timers[0].m_tcsr.test(Timer::M_TE) || m_timers[1].m_tcsr.test(Timer::M_TE) || m_timers[2].m_tcsr.test(Timer::M_TE)))
+		{
+			m_lastClock = clock;
+			return IPeripherals::MaxDelayCycles;
+		}
+
 		const auto diff = clock - m_lastClock;
 
 		if(diff < m_timerupdateInterval)
@@ -208,6 +221,13 @@ namespace dsp56k
 		// If the timer gets enabled, reset the counter register with the load register content
 		if (!t.m_tcsr.test(Timer::M_TE) && bittest<TWord, Timer::M_TE>(_val))
 		{
+			// the first one enabled while the idle timers ask for no updates (see exec): it counts from now on
+			if(m_skipWhenIdle && !(m_timers[0].m_tcsr.test(Timer::M_TE) || m_timers[1].m_tcsr.test(Timer::M_TE) || m_timers[2].m_tcsr.test(Timer::M_TE)))
+			{
+				m_lastClock = *m_dspInstructionCounter;
+				m_peripherals.setDelayCycles(0);   // and the next update comes on the usual schedule, not after the idle wait
+			}
+
 			// In timer (0-3) and watchdog (9-10) modes, the counter is preloaded with the TLR value after
 			// the TE bit is set and the first internal or external clock signal is received.
 			const auto m = mode(_index);

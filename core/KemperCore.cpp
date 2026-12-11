@@ -43,6 +43,7 @@ namespace dsp56k {
     extern bool g_esaiSpinloopTfsOnly;
     extern bool g_interruptsUseInterpreter;
     extern bool g_noScale;
+    void dspSkipToEsaiTransmitFrameSync(DSP* _dsp);   // jitops_jmp.cpp (fork, round C)
 }
 
 static int32_t sext24(TWord v) { return (v&0x800000) ? (int32_t)(v|0xff000000) : (int32_t)(v&0xffffff); }
@@ -102,6 +103,12 @@ struct KemperCore::Impl {
     uint64_t spinSkips = 0;
     // measurement (2026-12-11): renderBlock loop passes, and with KERNAMP_PCHIST=1 the PC each pass ends at
     uint64_t loopPasses = 0;
+    uint64_t nativeSpinPasses = 0;   // round C: passes of the frame-sync spin run without its JIT block (see renderBlock)
+    int spinCycles = -1;             // cycles the spin instruction's JIT block adds per pass (measured once, -1 = not yet)
+    // round C: blocks compiled within a second of a live rig change are compiled without the JIT optimizer (see sendSysEx)
+    size_t lightUntil = 0;           // frame the optimizer comes back on (0 = on)
+    bool lightCompile = true;        // KemperCoreConfig::jitLightCompileOnRigChange, KERNAMP_LIGHTCHANGE
+    void setOptimizer(bool on) { auto c = dsp.getJit().getConfig(); if (c.enableOptimizer != on) { c.enableOptimizer = on; dsp.getJit().setConfig(c); } }
     std::unordered_map<uint32_t, uint64_t> pcHist;
     bool pcHistOn = [] { const char* e = std::getenv("KERNAMP_PCHIST"); return e && *e == '1'; }();
 
@@ -166,6 +173,8 @@ struct KemperCore::Impl {
             c.setExternalClockFrequency(24576000);
             c.setPCTL(0x2B60C2);
         }
+        static const int timerEnv = [] { const char* e = std::getenv("KERNAMP_TIMERSKIP"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
+        pX.getTimers().setSkipWhenIdle(timerEnv < 0 ? cfg.timersSkipIdle : timerEnv == 1);
     }
     void configureJit();
     void feedRigBytes();  // called from renderBlock to pace SHI injection
@@ -385,6 +394,13 @@ void KemperCore::Impl::configureJit()
         static const int env = [] { const char* e = std::getenv("KERNAMP_SKIPFULL"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
         dsp.setFrameSyncSkipFullStep(env < 0 ? cfg.jitSkipFullStep : env == 1);
     }
+    {   // KERNAMP_JITOPT=0: no JIT optimizer pass at all (measurement, round C: compile time inside a rig change)
+        static const int env = [] { const char* e = std::getenv("KERNAMP_JITOPT"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
+        if (env >= 0) cfg.jitOptimizer = env == 1;
+        jcfg.enableOptimizer = cfg.jitOptimizer;
+        static const int light = [] { const char* e = std::getenv("KERNAMP_LIGHTCHANGE"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
+        lightCompile = light < 0 ? cfg.jitLightCompileOnRigChange : light == 1;
+    }
     {   // KERNAMP_CODEGUARD=0 / 1 overrides (measurement)
         static const int env = [] { const char* e = std::getenv("KERNAMP_CODEGUARD"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
         jcfg.guardBridgedCode = env < 0 ? cfg.jitGuardBridgedCode : env == 1;
@@ -571,6 +587,7 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
 {
     auto& d = *m_impl;
 
+    if (d.lightUntil && d.currentFrame >= d.lightUntil) { d.lightUntil = 0; d.setOptimizer(d.cfg.jitOptimizer); }
     d.rxBuf = in;
     d.rxLen = in ? n : 0;
     d.txBufL = outL;
@@ -592,15 +609,19 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
 
     uint64_t k = 0;
 
-    /*  Fast path (2026-12-11): the steady state of a running plug-in -- JIT active, no rig bytes to feed, no bisect switch,
+    /*  Fast path (2026-12-11): the steady state of a running plug-in -- JIT active, no bisect switch,
         no hook, no second spin list, at most one spin address. It is the general loop below with everything that cannot
         change during this call taken out of it and the rest kept in a register: the general loop reloads a dozen fields of
         the Impl after every block (exec() calls through function pointers, so the compiler cannot keep them), and those
         loads were about 15 % of the run time at ~78 passes per frame (M1 line profile, 6505 #2). rigInjecting cannot turn
-        true inside this call (only loadRig / sendSysEx set it, between calls), jitActive stays true. Same order of every
+        true inside this call (only loadRig / sendSysEx set it, between calls; it can turn false), jitActive stays true. Same order of every
         step as the general loop, so the output is the same (M1 identity gate, see AGENTS.md). */
     static const bool noFast = [] { const char* e = std::getenv("KERNAMP_NOFASTLOOP"); return e && *e == '1'; }();   // A/B measurement
-    const bool fast = !noFast && d.useJit && d.jitActive && !jitDebugRanges && !pcHist && !d.rigInjecting && !d.hooks.onPostExec &&
+    // Round C (2026-12-11): also while rig bytes are fed (the warm-up's rig load, which comes after the JIT has started at
+    // frame 8000, a rig change into the running engine, parameter writes): the feed and the end-of-feed check run in the same
+    // places as in the general loop. The worst block of a rig change at a 32-frame buffer was over its time (M1, dsp_bench
+    // KERNAMP_BENCHSWITCH).
+    const bool fast = !noFast && d.useJit && d.jitActive && !jitDebugRanges && !pcHist && !d.hooks.onPostExec &&
                       !d.hasSpinSkip2 && d.cfg.spinSkip.size() <= 1;
     if (fast) {
         auto& dsp = d.dsp;
@@ -608,15 +629,52 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
         const bool hasSpin = d.hasSpinSkip;
         const uint32_t spinA = hasSpin ? d.cfg.spinSkip[0] : 0xffffffff;
         auto* const periph = static_cast<Peripherals56362*>(dsp.getPeriph(0));
+        /*  Round C (2026-12-11): the frame-sync wait handled here, not by its JIT block. P:$893 is
+            `brclr #13,x:<<$ffffb3,*` (wait for the transmit frame sync), the PC of ~24 of ~78 passes per frame (13 of 65 once
+            idle timers stopped asking for updates): one pass per peripheral event while the DSP waits. Each pass went through
+            the trampoline into a one-instruction block. The pass below does what that block does, in its order (JitBlock::emit,
+            jitops_jmp.cpp, Jitmem::readPeriph): the trampoline's interrupt function, the spin's skip to the next slot (the same function the block
+            calls), the peripherals if due before the status read (execPeripheralsWithinBlock), the TFS bit of SAISR (the block
+            reads the register through its pointer, without the read side effect), the branch, then the block's counts (one
+            instruction, its cycles; measured on the first real pass). The interrupt function itself runs as in exec(): a fast
+            interrupt runs and returns to the spin (the block follows as usual); a long one moves the PC, and its block runs
+            through the JIT. Only for that exact instruction word at that address
+            (checked per call), and only while the JIT's own spin skip is on. KERNAMP_NATIVESPIN=0 turns it off (A/B). */
+        static const bool nativeEnv = [] { const char* e = std::getenv("KERNAMP_NATIVESPIN"); return !(e && *e == '0'); }();
+        const bool nativeSpin = nativeEnv && hasSpin && dsp56k::g_esaiFrameSyncSpinloopOpt &&
+                                d.mem.get(MemArea_P, spinA) == 0x04b30d && d.mem.get(MemArea_P, spinA + 1) == 0;
+        const auto periphFunc = dsp.getExecPeripheralsFunc();
+        const TWord& saisr = periph->getEsai().readStatusRegister();
         uint32_t pc = dsp.getPC().toWord();
         for (; k < maxInstr && d.txPos < n; ++k) {
+            if (d.rigInjecting) d.feedRigBytes();        // as below
             if (pc == spinA && pX.shiRxCount() == 0) {   // SPINSKIP, as below
                 const TWord rem = periph->getEsaiClock().getRemainingInstructionsUntil<true>(periph->getEsai().getTransmitFrameSync() != 0);
                 const uint32_t untilPeriph = dsp.getRemainingPeripheralsCycles();
                 const TWord step = (rem < untilPeriph) ? rem : (TWord)untilPeriph;
                 if (step > 0) { dsp.fastForward(step, step); d.spinSkips++; }
             }
-            dsp.exec();
+            if (nativeSpin && pc == spinA) {
+                dsp.execInterruptFunc();                                  // the trampoline's part: peripherals, or a pending interrupt
+                if (dsp.getPC().toWord() != spinA) {
+                    dsp.execJitBlock();                                   // a long interrupt moved the PC: its own block
+                } else if (d.spinCycles >= 0) {
+                    dsp56k::dspSkipToEsaiTransmitFrameSync(&dsp);         // the block: the spin's skip
+                    if (periph->getTargetClock() <= dsp.getInstructionCounter() && dsp.getInterruptFunc() == periphFunc)
+                        periphFunc(&dsp);                                 // peripherals due before the status read
+                    const bool tfs = (saisr >> Esai::M_TFS) & 1;
+                    dsp.setPC(tfs ? spinA + 2 : spinA);
+                    dsp.fastForward(1, (TWord)d.spinCycles);              // the block's counts
+                    ++d.nativeSpinPasses;
+                } else {   // the first time, the block runs and its cycles are measured (its skip adds the same to both counts)
+                    const uint64_t i0 = dsp.getInstructionCounter(), c0 = dsp.getCycles();
+                    dsp.execJitBlock();
+                    const uint64_t di = dsp.getInstructionCounter() - i0, dc = dsp.getCycles() - c0;
+                    if (di >= 1 && dc + 1 >= di && dc + 1 - di < 64) d.spinCycles = (int)(dc + 1 - di);
+                }
+            } else {
+                dsp.exec();
+            }
             pc = dsp.getPC().toWord();
             if (pc < 2 && d.currentFrame > 64)
                 break;
@@ -627,6 +685,14 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
                 const TWord txRd = d.mem.get(MemArea_X, 0x24);
                 if (txWr != txRd)
                     dsp.injectInterrupt(0x40);
+            }
+            if (d.rigInjecting && d.rigPos >= d.rigQueue.size() && pX.shiRxCount() == 0) {   // the rig has loaded, as below
+                d.rigInjecting = false;
+                d.rigLoadedAt = d.currentFrame;
+                d.spinSkip2Armed = true;
+                dsp.setFrameSyncSkipAllowed(true);
+                if (d.hooks.onRigLoaded)
+                    d.hooks.onRigLoaded(d.hooks.ctx, d.currentFrame);
             }
         }
         d.loopPasses += k;
@@ -747,7 +813,8 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
 }
 
 uint64_t KemperCore::loopPasses() const { return m_impl->loopPasses; }
-void KemperCore::resetMeasurement() { m_impl->loopPasses = 0; m_impl->pcHist.clear(); }
+uint64_t KemperCore::nativeSpinPasses() const { return m_impl->nativeSpinPasses; }
+void KemperCore::resetMeasurement() { m_impl->loopPasses = 0; m_impl->nativeSpinPasses = 0; m_impl->pcHist.clear(); }
 std::vector<std::pair<uint32_t, uint64_t>> KemperCore::pcHistogram() const {
     std::vector<std::pair<uint32_t, uint64_t>> v(m_impl->pcHist.begin(), m_impl->pcHist.end());
     std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
@@ -839,6 +906,17 @@ void KemperCore::sendSysEx(const uint8_t* data, size_t len)
     auto& d = *m_impl;
     // Append to the existing queue (may be called while a rig is loading)
     d.rigQueue.insert(d.rigQueue.end(), data, data + len);
+    /*  Round C (2026-12-11): a rig change into the running engine (a patch frame, not a single parameter write) makes the
+        DSP run firmware code that was not compiled yet (the first change: ~40 blocks) or that the change wrote anew
+        (later ones: a few), and the JIT compiles each block inside the audio block that first runs it. On the M1 that put a
+        few audio blocks of a 32-frame buffer over their time (105-117 %, the others ~60 %); without the optimizer pass a
+        block compiles in about two thirds of the time. So for a second after a change new blocks skip that pass (they run
+        about as fast: the optimizer is ~1 % of the steady speed, all blocks together). Output unchanged (the optimizer
+        works on host code; dsp_bench rig-change run, same MD5 with it on and off). */
+    if (len > 64 && d.lightCompile && d.jitActive && d.rigLoadedAt != (size_t)-1) {
+        d.setOptimizer(false);
+        d.lightUntil = d.currentFrame + 44100;
+    }
     if (!d.rigInjecting) {
         d.rigInjecting = true;
         d.rigLastFedFrame = (size_t)-1;
@@ -858,6 +936,7 @@ void KemperCore::setOutputLookahead(size_t n) {
 }
 size_t KemperCore::outputLookahead() const { return m_impl->cfg.outputLookahead; }
 uint64_t KemperCore::staleCodeRecompiles() const { return m_impl->dsp.getJit().getStaleCodeCount(); }
+uint64_t KemperCore::jitBlocksCreated() const { return m_impl->dsp.getJit().getBlocksCreated(); }
 
 KemperClockInfo KemperCore::clockInfo() const {
     const auto& c = m_impl->pX.getEsaiClock();
