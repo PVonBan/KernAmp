@@ -26,7 +26,7 @@ mk() {    # mk <build dir> <targets...>
 }
 cfg b
 T="dsp_bench multi_e2e series_bench dsp_pipeline_test"
-case "$JOB" in e2e) T="$T rack_e2e rack_ui_test rig_library_test rig_files_test ir_convolver_test resampler_test kipr_compose_test profile_e2e";; esac
+case "$JOB" in e2e) T="$T rack_e2e rack_ui_test rig_library_test rig_files_test ir_convolver_test resampler_test kipr_compose_test profile_e2e dsp56kTestRunner";; esac
 mk b $T; ts built
 RIGS=("Pea V 6505 #2" "Value Crunch #1" "Sold S+L+O crunch" "High Watt crunchy")
 rigof() { ls "$FW"/Rigs/*"$1"*.kipr 2>/dev/null | head -1; }
@@ -81,7 +81,8 @@ multi)  # series / parallel instances (multi_e2e)
   mkwav in4.wav; ts multi; al 600 ./b/multi_e2e "$FW/Segments" "$FW" "$R1" "$(rigof "Sold S+L+O crunch")" in4.wav 4 2>&1 | tail -15 ;;
 e2e)
   mkwav in.wav
-  for t in rack_ui_test rig_library_test ir_convolver_test resampler_test kipr_compose_test; do echo "--- $t"; al 300 ./b/$t 2>&1 | tail -2; done
+  for t in rack_ui_test rig_library_test ir_convolver_test resampler_test kipr_compose_test dsp_pipeline_test; do echo "--- $t"; al 300 ./b/$t 2>&1 | tail -2; done
+  echo "--- dsp56kTestRunner (arm64)"; al 600 ./b/dsp56300/source/dsp56kTestRunner/dsp56kTestRunner > ut.log 2>&1; echo "rc $?"; tail -1 ut.log
   echo "--- rig_files_test"; al 300 ./b/rig_files_test "$FW/Segments" "$FW" 2>&1 | tail -2
   RIG=$(ls "$FW"/Rigs/*.kipr | head -1)
   ts rack_e2e; al 1500 ./b/rack_e2e "$FW/Segments" "$FW" "$RIG" in.wav > e2e.txt 2>&1; echo "rc $?"

@@ -390,6 +390,10 @@ void KemperCore::Impl::configureJit()
         static const int env = [] { const char* e = std::getenv("KERNAMP_SKIPFULL"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
         dsp.setFrameSyncSkipFullStep(env < 0 ? cfg.jitSkipFullStep : env == 1);
     }
+    {   // KERNAMP_JITOPT=0: no JIT optimizer pass (measurement, round C: compile time inside a rig change)
+        static const int env = [] { const char* e = std::getenv("KERNAMP_JITOPT"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
+        if (env >= 0) jcfg.enableOptimizer = env == 1;
+    }
     {   // KERNAMP_CODEGUARD=0 / 1 overrides (measurement)
         static const int env = [] { const char* e = std::getenv("KERNAMP_CODEGUARD"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
         jcfg.guardBridgedCode = env < 0 ? cfg.jitGuardBridgedCode : env == 1;
