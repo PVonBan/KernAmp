@@ -181,14 +181,16 @@ int main(int argc, char** argv)
     cfg.entry = 0x802;          // the standard fast-boot shortcut (not REALBOOT)
     cfg.spinSkip = { 0x893 };   // 14.2.1 idle-loop PC -- bit-exact speedup
     cfg.instrPerFrame = 44000;
-    // JIT from frame 2 (2026-12-11). From 2026-11-18 to then it waited until frame 8000: around frame 2800-4600 the
-    // firmware's boot-time linker patches code in the shared RAM through X writes, which the JIT did not track, so code it
-    // compiled before the patch ran stale (every rig ~1.1 dB off the interpreter). JitConfig::guardBridgedCode now
-    // recompiles such code before it runs. Do not go to <= 1: that means "after the rig load", which switches modes right
-    // as post-load NRPNs are processed. KERNAMP_JITAFTER=<n> overrides (measurement).
+    // JIT from frame 8000, not 2 (2026-11-18): the firmware's start-up code (the linker at P:$19F2, the code loader at
+    // P:$1F27) is a set of long DO loops. The interpreter runs a DO loop to its end in one call; the JIT leaves it between
+    // blocks and services interrupts on the way, so a JIT that runs them boots into a slightly different state (every rig
+    // ~1.1 dB off the interpreter in 2026-11; -49 to -86 dB with today's engine). It was thought to be code rewritten
+    // behind the JIT's back; JitConfig::guardBridgedCode (2026-12-11) now covers that and found none during the boot.
+    // Do not go to <= 1: that means "after the rig load", which switches modes right as post-load NRPNs are processed.
+    // KERNAMP_JITAFTER=<n> overrides (measurement).
     {
         const char* e = std::getenv("KERNAMP_JITAFTER");
-        cfg.jitAfterFrame = !useJit ? -1 : (e && *e ? std::atoi(e) : 2);
+        cfg.jitAfterFrame = !useJit ? -1 : (e && *e ? std::atoi(e) : 8000);
     }
 
     KemperCore core(cfg);
@@ -228,7 +230,7 @@ int main(int argc, char** argv)
 
     // Boot phase: renderStart -> rig-loaded. Amp phase: rig-loaded -> end of render. Whether
     // BOOT_PHASE itself runs under JIT depends on cfg.jitAfterFrame relative to how many frames
-    // boot actually takes -- with the jitAfterFrame=2 default, the JIT runs all of it.
+    // boot actually takes -- with the jitAfterFrame=8000 default, JIT takes over during it.
     // A ratio < 1.0x means that phase cannot keep up with realtime.
     if (timing.rigLoaded) {
         const double bootWallSec = std::chrono::duration<double>(timing.rigLoadedAt - timing.renderStart).count();

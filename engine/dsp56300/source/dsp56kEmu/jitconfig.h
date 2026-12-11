@@ -22,9 +22,9 @@ namespace dsp56k
 
 		/*	Bridged memory (Memory::getBridgedMemoryAddress, the DSP56720's shared RAM from $030000 up on the Kemper) is ONE
 			array seen as P, X and Y. A move to X or Y there can therefore rewrite code - and only P writes (movem / movep)
-			tell the JIT, so a block compiled earlier kept running the old instructions. The Kemper firmware does exactly
-			this: its start-up linker (P:$19F2, frames ~2800-4600 after boot) and the rig load patch code in shared RAM
-			with X moves. Workaround until 2026-12-11: no JIT before frame 8000 (KemperCoreConfig::jitAfterFrame).
+			tell the JIT, so a block compiled earlier would keep running the old instructions. The Kemper firmware's start-up
+			linker (P:$19F2) patches code in shared RAM with X moves - before that code has first run, so on the gate rigs
+			nothing was ever recompiled (2026-12-11); the guard is there for the case where it has.
 
 			With this on, every block with P words at or above the bridged address checks those words on entry against
 			the opcodes it was compiled from - in effect the fetch the hardware does - and if one differs it leaves at once,

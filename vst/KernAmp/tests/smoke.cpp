@@ -99,7 +99,7 @@ int main(int argc, char** argv)
   // before the patch ran stale and every rig came out ~1.1 dB off the interpreter. From frame 8000 the
   // linker is done and the JIT compiles the patched code (output bit-identical to the interpreter on
   // the Crunch rigs). Do not go back to <= 1: that switches modes right as post-load NRPNs are processed.
-  cfg.jitAfterFrame = 2;   // the JIT from the start: JitConfig::guardBridgedCode recompiles code the start-up linker rewrites (was 8000)
+  cfg.jitAfterFrame = 8000;   // after the start-up code, see RackEngine::GetDspConfig
   cfg.aguBitreverse = true;
   cfg.instrPerFrame = 44000;
   cfg.msgGap = 200;
