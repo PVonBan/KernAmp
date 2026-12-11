@@ -33,7 +33,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Print LSMinimumSystemVersion" "$APP/Contents/Info.plist"
           cp -R "$APP" "$HOME/Applications/KernAmp.app"
-      - name: Start the app with the UI test driver (no firmware: panel only)
+      - name: "Start the app with the UI test driver (no firmware, panel only)"
         continue-on-error: true
         run: |
           mkdir -p "$HOME/ui"; cd "$HOME/ui"
