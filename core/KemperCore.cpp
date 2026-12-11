@@ -166,6 +166,8 @@ struct KemperCore::Impl {
             c.setExternalClockFrequency(24576000);
             c.setPCTL(0x2B60C2);
         }
+        static const int timerEnv = [] { const char* e = std::getenv("KERNAMP_TIMERSKIP"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
+        pX.getTimers().setSkipWhenIdle(timerEnv < 0 ? cfg.timersSkipIdle : timerEnv == 1);
     }
     void configureJit();
     void feedRigBytes();  // called from renderBlock to pace SHI injection

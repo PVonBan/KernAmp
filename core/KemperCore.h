@@ -65,6 +65,9 @@ struct KemperCoreConfig {
     // recompiled nothing, output bit-identical with it on or off, speed the same (M1, best of 5, within 0.3 %). On because it
     // is free and closes a real hole (UnitTests::bridgedCodeWrittenThroughXY). KERNAMP_CODEGUARD=0 / 1 overrides.
     bool jitGuardBridgedCode = true;
+    // idle timers ask for no peripheral updates (dsp56k::Timers::setSkipWhenIdle, 2026-12-11, round C): the firmware never
+    // enables a timer, and their 2048-instruction updates were half of all peripheral events. KERNAMP_TIMERSKIP=0 / 1 overrides.
+    bool timersSkipIdle = true;
     std::vector<uint32_t> jitFixDo;        // default: {0x2f64}
     uint32_t jitInterpLo = 0, jitInterpHi = 0;
 

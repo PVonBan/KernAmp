@@ -54,11 +54,11 @@ stats)  # where the passes and peripheral events come from (measurement build)
   KERNAMP_PCHIST=1 KERNAMP_DISASM=${DISASM:-885-89a} al 300 ./bs/dsp_bench "$FW/Segments" "$FW" "$R1" 10 512 s.raw 2>&1 | grep -vE "^param|^dsp report" | head -80 ;;
 prof)   # macOS sample profile of a 40 s render, top of stack
   al 300 ./b/dsp_bench "$FW/Segments" "$FW" "${1:-$R1}" 240 ${2:-512} > p.txt 2>&1 & pid=$!
-  sleep 6; sample "$pid" 12 -file "$W/prof.txt" 2>&1 | tail -2; wait $pid; grep -E "x real" p.txt
+  sleep 6; bp=$(pgrep -n dsp_bench); sample "$bp" 12 -file "$W/prof.txt" 2>&1 | tail -1; wait $pid; grep -E "x real" p.txt
   awk '/Sort by top of stack/{f=1} f' prof.txt | head -50 ;;
 switch) # rig changes into the running engine at small buffers (6505 #2 <-> Value Crunch #1 every 2 s)
   for bl in ${*:-32 64 128}; do
-    for k in 1 2; do echo "== block $bl run $k"; KERNAMP_BENCHSWITCH="$R2" al 300 ./b/dsp_bench "$FW/Segments" "$FW" "$R1" 20 "$bl" 2>&1 | grep -E "rig changes|x real|above 100" ; done
+    for k in 1 2; do echo "== block $bl run $k"; KERNAMP_BENCHSWITCH="$R2" al 300 ./b/dsp_bench "$FW/Segments" "$FW" "$R1" 20 "$bl" 2>&1 | grep -E "rig changes|x real|above 100|change [0-9]" | tr '\n' ';' | sed 's/;  change/ |/g'; echo; done
   done ;;
 series) # N instances in series without / with the DSP thread (C4)
   ./b/dsp_pipeline_test | tail -1

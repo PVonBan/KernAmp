@@ -135,6 +135,8 @@ namespace dsp56k
 		void setDSP(const DSP* _dsp);
 
 		void setTimerUpdateInterval(const TWord _instructions);
+		// Fork (KernAmp, round C): while no timer is enabled, ask for no updates (see Timers::exec). On by default
+		void setSkipWhenIdle(const bool _skip) { m_skipWhenIdle = _skip; }
 
 		void setSymbols(Disassembler& _disasm) const;
 
@@ -164,6 +166,7 @@ namespace dsp56k
 
 		const uint64_t* m_dspInstructionCounter = nullptr;
 		TWord m_timerupdateInterval = 2048;
+		bool m_skipWhenIdle = true;
 
 		IPeripherals& m_peripherals;
 		const TWord m_vbaBase;
