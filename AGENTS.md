@@ -522,6 +522,44 @@ Finish 全部走通（插件内部 Send→Return 回路）。RM 编辑器里改�
   都不变；6505 #2 + 每秒循环的吉他干声（rack_e2e 的输入）严格每 176512 帧（4.003 s）一次，同一段录音连续播放 30 s 一次也没有：由输入触发，
   推测是测试输入每秒一次的硬接缝落在块网格的特定相位上。固件为什么重新调度没查），状态栏显示 LIVE。总延迟 = 宿主输入缓冲 + 2.9 ms + 宿主输出缓冲（+ 声卡）；dsp_bench 在 32 / 64 帧缓冲下
   20 s 没有超时块。工程状态升到版本 4（多了这个参数；旧版本只读 10 个参数，后面是 VST3 的旁路标志）。没在真实宿主里听过。
+- **Round B（2026-12-11）：仿真保真度和小缺口**（详见 `docs/ROUNDS.md` 交接行）。固件分析只在 M1 上做（`vst/KernAmp/tests/m1_roundb.sh`，
+  自己的工作目录 `~/kernamp-roundB`），输出只有结论和数字。
+  - **DSP 时钟**：ARM 程序（`arm/dsp/dsp.c`，基址 $A0000000）读回 PCTL 后按 **27 MHz** 参考时钟算 f_dsp = 27 MHz × NF / (NR × NO)
+    （"updated f_dsp" 日志）；它也有写 PCTL 的命令（dspsetRAMParam X:$FFFF7D，先清 PEN 再置位），但程序里没有这个值的常量。
+    固件自己的启动代码（P:$807–$80D，快速启动入口之后）写 PCTL = **$09205A**（27 MHz 下 245.7 MHz），第一个启动加载器写 $0B60B0。
+    **模拟器里这次写入从来没生效**：X:$FFFF7D 低于模拟器的外设区（$FFFF80 起），写进了普通内存，时钟一直是复位值 $2B60C2
+    （24.576 MHz 参考，199.68 MHz，每个 slot 2080 条指令，每帧 16640）。`KemperCoreConfig::realDspClock`（`RackSettings::realDspClock`，
+    config.json `"dspClock": "real"`，DSP Info 页的 "DSP clock" 行可点击切换，`KERNAMP_REALCLOCK=1` 测量用）：27 MHz、$09205A、
+    每个 slot f / (44100 × 8) = 696 条指令（每帧 5571，按指令计；按周期计的时钟在 JIT 下不前进，试过，引擎卡死）。M1 实测（4 个门禁音色，
+    dsp_bench 10 s）：没有超时块，快约 5 %（帧同步空转少），预热 1.0 s（原 2.0 s）；**声音变了**：电平 +1.1 dB（4 个音色都一样），
+    110 Hz 对齐增益后残差 −51 dB，1 kHz −23…−30 dB（频响不同）。差别远大于 −60 dB，所以**默认关**，留给所有者最后听。
+    `KemperCore::clockInfo()`、dsp_bench 的 "DSP clock" 行显示实际用的 PCTL / 参考 / slot 周期。
+  - **ResetVolumePedal**（PanelLogic.xml，CBOR，字符串表 + 元素树；`research` 以外用 cbor2 读）：宏 ResetVolumePedal = SetValue
+    `System/MIDI/Controller007_ToDSP` = 4096，条件 "VolPedRangeIsNotPositive And Volume lt 25p"；25p 是全局常量 MSB25p = 4096
+    （ProfilerDeviceDefinitions.xml）。`Patch/VolumePedalRange` 以 8192 为 0.0（panel_probe：8191 "-0.0"、8192 "<0.0>"、8193 "+0.0"），
+    "不是正数" = ≤ 8192，以前代码是 < 8192，已改。
+  - **CC 26 / 28（DLY / REV 关，不留尾音）**：PanelLogic 宏 MidiEffectDelayDelegate / MidiEffectReverbDelegate 先设 `Stomp 7 (8)/Mute`
+    = value，再设 `Stomp 7 (8)/StompMuteTail` = **同一个 value**；CC 27 / 29 用 *Mix* 宏，只设 Mute。所以关 = StompMuteTail 0、开 = 1
+    （以前关之前发 1）。听感 / 电平：这个音色的 Single Delay 默认设置下尾音约 −56 dBFS，0 和 1 差 ≤ 1.5 dB，测不出区别。
+  - **没能从固件确认、保持原样的推断**（各自 2 h 时间盒内）：效果键 Toggle / Thru（`Pedals::PedalMatrix::AssignValueFunction(bool, int, int, ...)`
+    是 ARM 原生 C++，按模式装不同的 std::function，没追完）；Morph 时离散参数在中点切换；表外类型的颜色；DLY / REV 类型范围 145–166 /
+    177–193（Stomps.xml 有 DelayColorSet / ReverbColorSet / LegacyDelaySet，但集合成员没解出来）。
+  - **v3 profile 写回**：旧格式音色（只有 0x10 / 0x20）加载时 DSP 转换并回报 v3 blob（16097 突发）；`RackEngine::m_conv` 记下 blob 和同一突发里
+    回报的参数值，STORE / 快照 / 存入演出槽时 `WriteKipr(..., blobs, dropBanks)` 去掉 0x10 / 0x20 事件、追加文件里没有的 0x11 / 0x21 / 0x31 /
+    0x41 事件（按文件自己的格式），参数值在面板改动之下。warm() 现在在预热期间也读 DSP→ARM 消息（AfterRender），所以第一次加载时的转换
+    突发不会丢。验证：`kipr_compose_test`（合成音色：丢 / 追加 / 原位替换、无改动时逐字节不变）。**M1 上没有旧格式音色**（`Documents` 里找到的
+    "Kemper Profiling Amp/*.kipr" 是 IR 包里的文件，没有 KThd 头），真实转换写回没跑过。
+  - **Looper 跨引擎重建**：Looper 有循环时（LooperState ≠ Empty）`RackEngine::Release`（宿主停用 / 激活，例如离线导出）保留正在运行的引擎，
+    循环不丢；没有循环时行为不变。固件 / 段文件 / 机型变化（Configure）仍然从空 Looper 开始。`rack_e2e`："the loop keeps playing across a host
+    deactivate / reactivate"（−18.8 dBFS）。
+  - **调音器读 DSP 自己的结果**：`Global/Tuner/Tune`（15953，ProfMIDI 单元 ledlevels_dsp_block，15950–15952 是左 / 中 / 右灯）经 SHI 约每秒 30 次；
+    8192 = 准，每音分 163.84（±50 音分满刻度；M1 实测 435 / 440 / 445 Hz → 4935 / 8183 / 11386）。DSP 不报音名，所以音名和八度仍是插件的 YIN；
+    DSP 的音分只在和 YIN 相差 ≤ 15 音分时采用（输入刚变时 DSP 还停在旧音上，钉在 +50）。`rack_e2e`：108.1 Hz → −30.1 音分（应 −30.2）。
+  - **Profiling 期间的 HAL 请求**（profile_e2e + `KERNAMP_DSPLOG=1`）：DSP 只报了 16324（2，然后回到 3；启动流里 16320 块的第 5 个值就是 3），
+    16320 / 16321 / 16322 / 16325 都是 0。这些号不在 ProfMIDI.xml 里，含义（哪一级模拟增益、步长）在更新包里找不到；Profiling 不执行它也照样
+    成功（状态码 7，频响与理论一致），所以**只记录、不执行**。
+  - **640–680 fixed effects 块、func 6 事件**：ARM 的 DSPOutFilter 是否转发没有在时间盒内查清，继续不发（研究记录：加上后输出变化 ≤ 0.2 dB）。
+  - **Live 模式的跳变**：是固件自己把一个已经排队的块重新渲染一遍（普通输出同一时刻也跳），Live 模式只是早 64 帧碰到；插件这边无法修，不改。
 - **宿主延迟报告**（2026-12-11，round A）：插件向宿主报告延迟 = 固件的输入 → 主输出延迟（`RackEngine::kDspLatencyFrames` = 193 帧，
   Live 模式减去 `kLiveLookahead` 64 = 129）+ 采样率转换（其他宿主采样率：DSP 延迟按 宿主采样率 / 44100 换算，再加 `HostRateBridge`
   的 `LatencyHostFrames()`；没有桥的线性回退不另加）。算式在 `kernamp::PluginLatencyFrames`（HostRate.h）。`config.h` 的 `PLUG_LATENCY`

@@ -68,3 +68,21 @@ hand check.
   Branch tip: see `release/2026-12-11` (merged from `roundA/latency-jit`). Open: latency not yet checked in a real host's track
   alignment; `jit_vs_interp` tool added for any later boot-timing work; nothing for the owner's ears from this round.
 - 2026-12-11, round D (Sonnet), 1:27-3:40 PM ET. Done: right-click / click menus (Morph, effect buttons I-IIII left click, SYSTEM / QUICK / INPUT / OUTPUT pages, status bar), hover tooltips, IR audition (the 20 ms IR crossfade on switching already existed and is unit-tested), undo / redo for rig changes (30 steps, unsaved edits come back), rig drag between folders tested on a scratch library (copy with Alt, move). Tests on the M1: rack_e2e 258 passed / 1 failed (CC 17 0, also fails on release before round D), unit tests all pass, identity gate MD5s unchanged, UI driver `round_d.txt` run on the installed App; owner config.json restored after the run. Installed on the M1 (App + VST3, new bundles, ad-hoc signed). Branch tip: `release/2026-12-11` 14049f7 (merged from `round-d/interface`, with round A merged in). Open: native pop-up menus and screenshots not checked (the M1 runner cannot); Morph held / toggle pick not exercised (no firmware rig has morph values); IR audition not heard; CC 17 0 failure to look at. New chat starter: repos: PVonBan/KernAmp branch release/2026-12-11, PVonBan/dci-core, PVonBan/dci-recorder8.
+- 2026-12-11, round B (Opus), 2:57-5:40 PM ET. Done: (1) DSP clock: the ARM computes f_dsp on a 27 MHz reference; the firmware's
+  own start-up code writes PCTL $09205A (245.7 MHz) to X:$FFFF7D, which the emulator never applied (below its peripheral range): it
+  has run on the reset $2B60C2 (199.68 MHz, 2080 instructions per slot). Option `realDspClock` (config `dspClock`, DSP Info row):
+  27 MHz + $09205A, 696 per slot (5571 per frame), no dropouts, ~5 % faster; sound changes (+1.1 dB, gain-matched null -51 dB at
+  110 Hz, -23..-30 dB at 1 kHz) -> OFF by default, for the owner's listen. (2) From the firmware's PanelLogic: ResetVolumePedal
+  threshold 25p = 4096 and value 4096 confirmed, range condition fixed to <= 8192; CC 26 / 28 now set StompMuteTail to the on / off
+  value (was 1 before switching off). Time-boxed, unchanged: effect buttons Toggle / Thru (native PedalMatrix code), morph
+  mid-point, colours past the table, DLY / REV type ranges. (3) STORE writes the DSP's v3 conversion of an old-format profile (old
+  banks dropped, v3 blobs appended; unit-tested, no old-format rig on the M1 to run it); DSP reports read during the warm-up; a loop
+  in the looper keeps the engine through a host deactivate / reactivate; tuner cents from the DSP's Global/Tuner/Tune (163.84 per
+  cent, used while it agrees with the note detector). Decided, documented in AGENTS.md: HAL request 16324 (2 -> 3 during a
+  measurement) recorded, not acted on (meaning not in the firmware data; profiling passes); fixed-effects block / func 6 still not
+  sent; the Live-mode jump is the firmware's own re-render, nothing to fix on the plug-in side. Tests on the M1: identity gate MD5s
+  unchanged (4 rigs), rack_e2e 262 passed / 1 failed (CC 17 0, fails on release before round B too), unit tests pass, profile_e2e
+  all passed. Installed on the M1 (App + VST3, new bundles, arm64, ad-hoc signed); UI walkthrough 74/74, latency script run.
+  Branch tip: `release/2026-12-11` (merged from `roundB/fidelity`). For the owner's ears: the DSP clock option (DSP Info > DSP
+  clock). Open: the CC 17 rack_e2e failure; a real old-format rig for the v3 write-back; the DLY tail with CC 26 not measurable
+  with that rig's delay defaults.
