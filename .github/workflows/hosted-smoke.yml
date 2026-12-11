@@ -1,0 +1,47 @@
+# Smoke test of an already-built macOS artifact on a GitHub-hosted Mac (no firmware, rigs or segment files exist here).
+# Runs only on pushes to smoke/** branches; downloads the artifact of one Build run, checks the bundle and
+# starts the standalone app with the UI test driver for a few seconds.
+name: Hosted Mac smoke
+on:
+  push:
+    branches: ['smoke/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      RUN_ID: "48778185740"
+      ART: "KernAmp-0.1.1-55539bb-macOS-universal.zip"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download and unpack the artifact
+        run: |
+          mkdir -p "$HOME/dl" "$HOME/Applications"; cd "$HOME/dl"
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n "$ART" -D .
+          ls -la; unzip -q -o *.zip -d pkg 2>/dev/null || true
+          find . -maxdepth 3 | head -30
+      - name: Bundle checks
+        run: |
+          cd "$HOME/dl"
+          APP=$(find . -name KernAmp.app -maxdepth 4 | head -1); VST=$(find . -name KernAmp.vst3 -maxdepth 4 | head -1)
+          echo "app=$APP vst3=$VST"
+          for b in "$APP" "$APP/Contents/MacOS/KernAmp" "$VST/Contents/MacOS/KernAmp"; do echo "-- $b"; lipo -archs "$b" 2>&1; done
+          codesign -vv "$APP" 2>&1 | tail -3
+          /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print LSMinimumSystemVersion" "$APP/Contents/Info.plist"
+          cp -R "$APP" "$HOME/Applications/KernAmp.app"
+      - name: Start the app with the UI test driver (no firmware: panel only)
+        continue-on-error: true
+        run: |
+          mkdir -p "$HOME/ui"; cd "$HOME/ui"
+          printf '%s\n' 'wait 1500' 'dump start' 'mode 2' 'wait 500' 'dump mode2' 'mode 4' 'wait 500' 'dump mode4' 'mode 2' 'dump end' > s.txt
+          KERNAMP_UITEST="$HOME/ui/s.txt" "$HOME/Applications/KernAmp.app/Contents/MacOS/KernAmp" > app.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 40); do sleep 1; [ -f end.txt ] && break; kill -0 $PID 2>/dev/null || { echo "APP EXITED early"; break; }; done
+          kill -0 $PID 2>/dev/null && echo "app still running after the script" ; kill $PID 2>/dev/null
+          echo "--- progress: $(cat progress 2>/dev/null)"; ls
+          for f in start mode2 mode4 end; do echo "=== $f"; head -40 $f.txt 2>/dev/null; done
+          echo "=== app.log"; tail -20 app.log
