@@ -597,15 +597,19 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
 
     uint64_t k = 0;
 
-    /*  Fast path (2026-12-11): the steady state of a running plug-in -- JIT active, no rig bytes to feed, no bisect switch,
+    /*  Fast path (2026-12-11): the steady state of a running plug-in -- JIT active, no bisect switch,
         no hook, no second spin list, at most one spin address. It is the general loop below with everything that cannot
         change during this call taken out of it and the rest kept in a register: the general loop reloads a dozen fields of
         the Impl after every block (exec() calls through function pointers, so the compiler cannot keep them), and those
         loads were about 15 % of the run time at ~78 passes per frame (M1 line profile, 6505 #2). rigInjecting cannot turn
-        true inside this call (only loadRig / sendSysEx set it, between calls), jitActive stays true. Same order of every
+        true inside this call (only loadRig / sendSysEx set it, between calls; it can turn false), jitActive stays true. Same order of every
         step as the general loop, so the output is the same (M1 identity gate, see AGENTS.md). */
     static const bool noFast = [] { const char* e = std::getenv("KERNAMP_NOFASTLOOP"); return e && *e == '1'; }();   // A/B measurement
-    const bool fast = !noFast && d.useJit && d.jitActive && !jitDebugRanges && !pcHist && !d.rigInjecting && !d.hooks.onPostExec &&
+    // Round C (2026-12-11): also while rig bytes are fed (the warm-up's rig load, which comes after the JIT has started at
+    // frame 8000, a rig change into the running engine, parameter writes): the feed and the end-of-feed check run in the same
+    // places as in the general loop. The worst block of a rig change at a 32-frame buffer was over its time (M1, dsp_bench
+    // KERNAMP_BENCHSWITCH).
+    const bool fast = !noFast && d.useJit && d.jitActive && !jitDebugRanges && !pcHist && !d.hooks.onPostExec &&
                       !d.hasSpinSkip2 && d.cfg.spinSkip.size() <= 1;
     if (fast) {
         auto& dsp = d.dsp;
@@ -630,6 +634,7 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
         const TWord& saisr = periph->getEsai().readStatusRegister();
         uint32_t pc = dsp.getPC().toWord();
         for (; k < maxInstr && d.txPos < n; ++k) {
+            if (d.rigInjecting) d.feedRigBytes();        // as below
             if (pc == spinA && pX.shiRxCount() == 0) {   // SPINSKIP, as below
                 const TWord rem = periph->getEsaiClock().getRemainingInstructionsUntil<true>(periph->getEsai().getTransmitFrameSync() != 0);
                 const uint32_t untilPeriph = dsp.getRemainingPeripheralsCycles();
@@ -665,6 +670,14 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
                 const TWord txRd = d.mem.get(MemArea_X, 0x24);
                 if (txWr != txRd)
                     dsp.injectInterrupt(0x40);
+            }
+            if (d.rigInjecting && d.rigPos >= d.rigQueue.size() && pX.shiRxCount() == 0) {   // the rig has loaded, as below
+                d.rigInjecting = false;
+                d.rigLoadedAt = d.currentFrame;
+                d.spinSkip2Armed = true;
+                dsp.setFrameSyncSkipAllowed(true);
+                if (d.hooks.onRigLoaded)
+                    d.hooks.onRigLoaded(d.hooks.ctx, d.currentFrame);
             }
         }
         d.loopPasses += k;
