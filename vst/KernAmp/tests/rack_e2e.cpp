@@ -19,6 +19,7 @@
 #include "panel/ClickMenus.h"
 #include "panel/Kipr.h"
 #include "panel/RackEngine.h"
+#include "panel/RigLibrary.h"
 
 #include <dirent.h>
 #include <unistd.h>
@@ -1952,7 +1953,8 @@ int main(int argc, char** argv) {
   {
     e.SetMode(2);
     e.Idle(0);
-    const auto list = e.BrowseList();
+    const std::string rigsDir = e.Settings().fwDir + "/Rigs";
+    const std::vector<std::string> list = ListRigFiles(rigsDir);   // the firmware's own rigs: three different files to step through
     auto name = [](const std::string& p) { return p.substr(p.find_last_of('/') + 1); };
     auto settle = [&] { for (int i = 0; i < 6; ++i) e.Idle(0); };
     if (list.size() >= 3) {
@@ -1982,9 +1984,17 @@ int main(int argc, char** argv) {
 
     // the menus: what the click menus list, and that choosing an entry acts
     {
+      // a rig with morph values has the key / position / key-mode entries; one without says so (and still takes the key mode)
+      for (const auto& p : list) { if (e.MorphHasTargets()) break; e.SelectRig(p, false); settle(); }
       const auto morph = BuildMorphMenu(e);
-      check(!morph.empty() && FindMenuItem(morph, "Key mode") != nullptr && FindMenuItem(morph, "Position") != nullptr, "Morph menu: key, position, key mode", MenuToText(morph).substr(0, 120));
-      if (const MenuItem* t = FindMenuItem(morph, "Toggle: each press switches")) {
+      check(!morph.empty() && (e.MorphHasTargets() ? FindMenuItem(morph, "Key mode") != nullptr && FindMenuItem(morph, "Position") != nullptr
+                                                   : FindMenuItem(morph, "Morph: this rig has no morph values") != nullptr),
+            "Morph menu: key, position, key mode (or the no-morph heading)", std::string(e.MorphHasTargets() ? "a rig with morph: " : "no rig with morph found: ") + MenuToText(morph).substr(0, 100));
+      e.SetMorphMomentary(false);
+      check(!e.MorphMomentary(), "Morph key mode Toggle is taken (API)");
+      e.SetMorphMomentary(true);
+      check(e.MorphMomentary(), "Morph key mode Held is taken (API)");
+      if (const MenuItem* t = e.MorphHasTargets() ? FindMenuItem(morph, "Toggle: each press switches") : nullptr) {
         t->action();
         check(!e.MorphMomentary(), "Morph menu: key mode Toggle is taken");
         if (const MenuItem* h = FindMenuItem(BuildMorphMenu(e), "Held: morph while the key is down")) h->action();

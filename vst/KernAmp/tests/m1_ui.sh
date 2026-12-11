@@ -13,13 +13,12 @@ T=$(make -C b help | grep -oE "KernAmp-(app|vst3)" | sort -u | tr '\n' ' ')
 echo "targets: $T"
 # the App's main menu is a .xib (ibtool is Xcode only): use the installed App's compiled .nib when the .xib is unchanged
 INST="$HOME/Applications/KernAmp.app"
-make -C b -j8 $T > build_ui.log 2>&1
-if grep -q "ibtool\|\.xib" build_ui.log && ! [ -d b/out/KernAmp.app ]; then
-  NIB=$(grep -oE "[^ ]*MainMenu\.nib" b/CMakeFiles/KernAmp-app.dir/build.make | head -1)
-  SRC=$(ls "$INST"/Contents/Resources/*.nib 2>/dev/null | head -1)
-  echo "nib rule: $NIB  from: $SRC"
-  if [ -n "$NIB" ] && [ -n "$SRC" ]; then cp -R "$SRC" "$NIB"; touch "$NIB"; make -C b -j8 $T > build_ui2.log 2>&1; fi
+# (git diff <installed build> HEAD -- '*.xib' is empty for this branch: the .xib has not changed since the first commit)
+NIB=b/KernAmp-macOS-MainMenu.nib
+if [ ! -e "$NIB" ] && [ -e "$INST/Contents/Resources/KernAmp-macOS-MainMenu.nib" ] && [ -z "$(git -C src diff --stat origin/master HEAD -- '*.xib' 2>/dev/null)" ]; then
+  cp -R "$INST/Contents/Resources/KernAmp-macOS-MainMenu.nib" "$NIB"; touch "$NIB"; echo "nib copied from the installed App"
 fi
+make -C b -j8 $T > build_ui.log 2>&1 || { grep -iE "error" build_ui.log | head -10; echo UI BUILD FAILED; exit 1; }
 APP=$(find b -name "KernAmp.app" -maxdepth 4 | head -1); V3=$(find b -name "KernAmp.vst3" -maxdepth 4 | head -1)
 echo "app: $APP  vst3: $V3"
 [ -n "$APP" ] && [ -n "$V3" ] || { tail -20 build_ui.log; tail -10 build_ui2.log 2>/dev/null; echo UI BUILD FAILED; exit 1; }
@@ -47,6 +46,7 @@ w.writeframes(b"".join(struct.pack("<i", x)[:3] for x in d)); w.close()
 PY
 mkdir -p ui; sed "s#@SCRATCH@#$S#g" src/vst/KernAmp/tests/uitest/$SCR > ui/script.txt
 bash src/vst/KernAmp/tests/uitest/run.sh "$APP/Contents/MacOS/KernAmp" "$W/ui/script.txt" "$W/in.wav"
+echo "--- app.log"; head -20 ui/app.log
 echo "--- dumps"
 ls ui | head -60
 for f in ui/d*.txt; do echo "## $f"; grep -E "^(tooltip|menu|ir\.|rig\.back|morph|rm\.note|rm\.rows|rig |status|error|lcd.home|lcd.title)|^\[|^  " "$f" | head -24; done 2>/dev/null | head -400
