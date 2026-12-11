@@ -86,3 +86,26 @@ hand check.
   Branch tip: `release/2026-12-11` (merged from `roundB/fidelity`). For the owner's ears: the DSP clock option (DSP Info > DSP
   clock). Open: the CC 17 rack_e2e failure; a real old-format rig for the v3 write-back; the DLY tail with CC 26 not measurable
   with that rig's delay defaults.
+- 2026-12-11, round C (Opus), 5:46-6:55 PM ET. Done (M1, branch `roundC/speed`, identity-gate MD5s unchanged after every step):
+  (1) peripheral emulation: idle timers no longer ask for updates every 2048 instructions (`Timers::setSkipWhenIdle`,
+  `timersSkipIdle`, `KERNAMP_TIMERSKIP`): the firmware never enables a timer, and they were half of all peripheral events.
+  6505 #2 6.97 -> 7.57x real time, Value Crunch 6.11 -> 6.64x, Sold S+L+O 6.74 -> 7.60x, High Watt 6.55 -> 7.39x (+9-13 %);
+  loop passes per frame 77.8 -> 64.8. (2) frame-sync waits: stops at P:$893 24 -> 13 per frame (the timer change), and 12 of
+  them now run in `renderBlock` without the JIT block (same steps, same order: `DSP::execInterruptFunc` / `execJitBlock`,
+  `dspSkipToEsaiTransmitFrameSync`; `KERNAMP_NATIVESPIN=0`), bit-identical, +0.7-1.0 %. (3) rig change at small buffers:
+  the fast loop also while rig bytes are fed, and blocks compiled in the second after a live change skip the JIT optimizer
+  (`jitLightCompileOnRigChange`, `KERNAMP_LIGHTCHANGE`; output unchanged). 32-frame buffer, worst block after a change:
+  149-159 % -> 95-103 % (6 of 8 changes ~60 %); 64 frames <= 73 %, 128 <= 56 %. **Not fully within budget**: the one audio
+  block that compiles new firmware code (the first change to a rig, or code the change rewrote) still reaches ~100 % at 32
+  frames. Tried without gain: a warm-up rig change (changes the output MD5), capping block length. Next step would be a JIT
+  cache of compiled blocks by content (a larger engine change). (4) DSP thread per instance: host parameter "DSP Thread"
+  (off by default, state version 6, status-bar menu), `DspPipeline.h`, one host buffer of added latency reported (UI test at
+  48 kHz: 323 -> 835 -> 323, sound in all three). `series_bench` (6505 #2, 10 s): 4 / 6 / 8 instances in series at 512
+  frames 1.6 / 1.06 / 0.84x real time -> 6.4 / 6.5 / 6.5x, no block over its time; each threaded output = direct output one
+  buffer late, bit for bit. Tests on the M1: unit tests (arm64) pass, `dsp_pipeline_test` and the no-firmware tests pass,
+  rack_e2e 262 passed / 1 failed (CC 17 0, the known one from before round B), profile_e2e all passed; UI driver
+  `round_c.txt`, `round_d.txt`, `latency.txt` run on the App. Installed on the M1 (App + VST3, new bundles, arm64, ad-hoc
+  signed). Branch tip: `release/2026-12-11` (merged from `roundC/speed`). Nothing for the owner's ears from this round. Open:
+  the compile spike above; the DSP thread not yet tried in a real host; remaining peripheral cost (EsxiClock::exec,
+  Esai::execTX / execRX, isInterruptMasked, ~8 % in the M1 profile). Next: the later rounds (Windows build, Linux,
+  maintenance). Starter: repos: PVonBan/KernAmp branch release/2026-12-11, PVonBan/dci-core, PVonBan/dci-recorder8.
