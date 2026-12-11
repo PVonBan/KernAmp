@@ -152,15 +152,20 @@ struct KemperCore::Impl {
     void setupClock() {
         auto& c = pX.getEsaiClock();
         if (cfg.realDspClock) {
-            // the ARM's own reference (arm/dsp/dsp.c reads PCTL back and reports 27 MHz * NF / (NR * NO)); TDM8 at
-            // 44.1 kHz: EsxiClock's period is (f / samplerate) >> 1, so samplerate 176400 gives f / 352800 per slot
+            // the ARM's own reference (arm/dsp/dsp.c reads PCTL back and reports 27 MHz * NF / (NR * NO)) and the PCTL the
+            // firmware's start-up code writes ($09205A, P:$80C: 27 MHz * 91 / 10 = 245.7 MHz). That write goes to X:$FFFF7D,
+            // below the emulator's peripheral range ($FFFF80 up), so it lands in plain memory and never reaches EsxiClock:
+            // the default model keeps the reset value. TDM8 at 44.1 kHz: EsxiClock's period is (f / samplerate) >> 1, so
+            // samplerate 176400 gives f / 352800 = 696 per slot (5571 per frame; the default gives 2080 / 16640), counted
+            // in instructions (the cycle counter does not advance under the JIT: a cycle-paced clock never ticked).
             c.setExternalClockFrequency(27000000);
             c.setSamplerate(176400);
-            c.setClockSource(dsp56k::EsxiClock::ClockSource::Cycles);
+            c.setPCTL(0x2B60C2);
+            c.setPCTL(0x09205A);
         } else {
             c.setExternalClockFrequency(24576000);
+            c.setPCTL(0x2B60C2);
         }
-        c.setPCTL(0x2B60C2);
     }
     void configureJit();
     void feedRigBytes();  // called from renderBlock to pace SHI injection

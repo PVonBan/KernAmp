@@ -108,11 +108,13 @@ struct KemperCoreConfig {
     // (arm/dsp/dsp.c, "updated f_dsp: ptcl=..., f_in=...") computes f_dsp = 27 MHz * NF / (NR * NO) from it, i.e. a 27 MHz
     // reference: 27 MHz * 91 / 10 = 245.7 MHz. The ARM also has a set-PCTL command (dspsetRAMParam X:$FFFF7D, written
     // twice: PEN clear, then set) but no constant for it in the program: it only re-writes a value it is handed.
-    // realDspClock = false (the default, what every verification so far used): 24.576 MHz reference, ESAI slot
-    // period = f / 96000 instructions (the emulator's 48 kHz stereo assumption) -> 2329 instructions per slot after the
-    // firmware's PCTL write. realDspClock = true: 27 MHz reference, a slot every f / (44100 * 8) DSP cycles (TDM8 at
-    // 44.1 kHz: 696 cycles per slot, 5571 per frame, what the chip has), paced by the emulator's cycle counter instead
-    // of its instruction counter. Measured in docs/ROUNDS.md (round B hand-off); OFF by default.
+    // realDspClock = false (the default, what every verification so far used): 24.576 MHz reference and the CGM's reset
+    // PCTL $2B60C2 = 199.68 MHz; ESAI slot period = f / 96000 instructions (the emulator's 48 kHz stereo assumption) = 2080
+    // per slot, 16640 per frame. The firmware's own PCTL write never reaches the clock: X:$FFFF7D is below the emulator's
+    // peripheral range, so it lands in plain memory (measured 2026-12-11 on the M1: PCTL still $2B60C2 after boot).
+    // realDspClock = true: 27 MHz reference, the firmware's PCTL $09205A (245.7 MHz) and a slot every f / (44100 * 8)
+    // = 696 instructions (TDM8 at 44.1 kHz, 5571 per 8-slot frame: the chip's cycle budget, taken as instructions).
+    // Measured in docs/ROUNDS.md (round B hand-off); OFF by default.
     bool realDspClock = false;
 };
 
@@ -122,7 +124,7 @@ struct KemperClockInfo {
     uint32_t extalHz = 0;
     uint64_t speedHz = 0;
     uint32_t slotPeriod = 0;
-    bool     cycles = false;   // slotPeriod counts DSP cycles (realDspClock), not instructions
+    bool     cycles = false;   // slotPeriod counts DSP cycles, not instructions (not used: both models count instructions)
 };
 
 // Hooks: raw function pointers + opaque context. RT-safe (no std::function).

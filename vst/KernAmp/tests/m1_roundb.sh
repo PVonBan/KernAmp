@@ -8,6 +8,8 @@ W=$HOME/kernamp-roundB/ws
 FW="$HOME/Library/Application Support/KernAmp/Firmware/14.2.2"
 export DEVELOPER_DIR=/Library/Developer/CommandLineTools
 mkdir -p "$W"; cd "$W" || exit 1
+al() { local t=$1; shift; perl -e 'alarm shift @ARGV; exec @ARGV' "$t" "$@"; }   # time limit per program (macOS has no timeout)
+ts() { echo "-- $1 $(TZ=America/New_York date '+%-I:%M:%S %p')"; }
 if [ ! -d src/.git ]; then git clone -q https://github.com/PVonBan/KernAmp.git src || exit 1; fi
 git -C src fetch -q origin "$BR" && git -C src checkout -q -B work FETCH_HEAD || exit 1
 echo "branch $BR tip $(git -C src log --oneline -1) $(TZ=America/New_York date '+%-I:%M %p ET')"
@@ -17,8 +19,6 @@ ts bootstrapped; T="dsp_bench rack_e2e rack_ui_test rig_library_test rig_files_t
 make -C b -j8 $T > build.log 2>&1 || { grep -E "error" build.log | head -30; echo BUILD FAILED; exit 1; }
 ts built; echo "built $(TZ=America/New_York date '+%-I:%M %p ET')"
 RIGS=("Pea V 6505 #2" "Value Crunch #1" "Sold S+L+O crunch" "High Watt crunchy")
-al() { local t=$1; shift; perl -e 'alarm shift @ARGV; exec @ARGV' "$t" "$@"; }   # time limit per program (macOS has no timeout)
-ts() { echo "-- $1 $(TZ=America/New_York date '+%-I:%M:%S %p')"; }
 rigof() { ls "$FW"/Rigs/*"$1"*.kipr 2>/dev/null | head -1; }
 cat > cmp.py <<'PY'
 import sys, struct, math
