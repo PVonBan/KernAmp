@@ -51,12 +51,28 @@ struct LibraryHost {
   std::function<void(const std::string&)> setIrLocations;
   std::function<std::string()> activeIr;                        // path of the IR in use, "" = the Kemper cabinet
   std::function<std::string(const std::string&)> loadIr;        // "" clears; returns an error text, "" when it worked
+  // Round D (2026-12-11): audition = play an IR as the cabinet without choosing it (the cabinet in use comes back on stop)
+  std::function<std::string(const std::string&)> auditionIr;    // plays it; returns an error text, "" when it worked
+  std::function<void()> stopAudition;
+  std::function<bool()> auditioning;
   std::function<std::string()> getColumns;                      // visible column keys, ',' joined ("" = the default set)
   std::function<void(const std::string&)> setColumns;
 };
 
 class RigManagerView : public iplug::igraphics::IControl {
  public:
+  // Round D: a script (the UI test driver) can ask for the list rows and drive the audition without a mouse
+  int IrRowCount() const { return (int)m_irRows.size(); }
+  std::string IrRowPath(int row) const { return row >= 0 && row < (int)m_irRows.size() ? m_irRows[(size_t)row] : std::string(); }
+  void TestAuditionRow(int row) { auditionIrRow(row); }
+  void TestLoadIrRow(int row) { loadIrRow(row); }
+  void TestSelectIrFolder(const std::string& dir) { selectIrFolder(dir); }
+  void TestAddFolder(const std::string& dir) { addFolderPath(dir); }
+  void TestSelectFolder(const std::string& dir) { selectFolder(dir); }
+  bool TestDrag(int row, const std::string& folder, bool alt);
+  int RigRowCount() const { return (int)m_rows.size(); }
+  std::string RigRowPath(int row) const { return row >= 0 && row < (int)m_rows.size() ? m_rows[(size_t)row] : std::string(); }
+  const std::string& Note() const { return m_note; }
   // `getLocations` / `setLocations`: the user's added library folders as stored in the config ('|' joined); the
   // plug-in saves config.json in setLocations.
   RigManagerView(const iplug::igraphics::IRECT& bounds, RackEngine& engine, std::function<void()> onClose,
@@ -114,9 +130,14 @@ class RigManagerView : public iplug::igraphics::IControl {
   void showColumnMenu(float x, float y);
   void saveColumns();
   void addIrFolder();
+  void addFolderPath(const std::string& dir);
   void selectIrFolder(const std::string& dir);
   void refreshIr();
   void loadIrRow(int row);
+  void auditionIrRow(int row);                               // plays the IR without choosing it; the same row again stops
+  void showIrMenu(int row, float x, float y);
+  iplug::igraphics::IRECT auditionRect() const;
+  bool isAuditioning() const { return m_host.auditioning && m_host.auditioning(); }
   void clearIr();
   bool useCabinetFrom(const std::string& rigPath);           // drops the IR first: the rig's cabinet is the Kemper one
   void handleDropped(const std::vector<const char*>& paths);
@@ -136,6 +157,7 @@ class RigManagerView : public iplug::igraphics::IControl {
   iplug::igraphics::IPopupMenu m_menu;
   std::vector<std::string> m_menuPaths;                      // what the open rig menu acts on
   int m_menuRow = -1;
+  int m_auditionRow = -1;                                    // the IR list row being auditioned
   LibraryNode m_menuNode;                                    // the folder of the open folder menu
   int m_pressRow = -1;                                       // left button went down on this row (click loads it on release)
   float m_pressX = 0, m_pressY = 0, m_curX = 0, m_curY = 0;

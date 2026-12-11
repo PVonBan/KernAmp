@@ -129,6 +129,15 @@ class PanelModel {
   bool ModuleHasSwitch(Module m) const;
   int SlotType(Module m) const { return TypeOf(m); }   // effect type id in a stomp slot, 0 if empty
   Module OpenModule() const { return m_open; }
+  // Round D (2026-12-11, owner): the right-click page menus of INPUT / OUTPUT / SYSTEM / QUICK (and any module key).
+  // PageLabels: one line per edit page of module `m` -- the labels of its (up to four) soft knobs, else of its soft
+  // buttons -- without opening the module. GoToPage opens `m` (if another module or the home page is showing) at page `p`.
+  // CurrentPage is the open module's page. ResetModuleToRig puts every parameter of the module's unit that was edited back to
+  // the value the rig was loaded (or last stored) with, as one undo step; false if nothing was edited or the module has no unit.
+  std::vector<std::string> PageLabels(Module m);
+  void GoToPage(Module m, int p);
+  int CurrentPage() const { return m_page; }
+  bool ResetModuleToRig(Module m);
 
   // A module's parameters (its ProfMIDI unit: a stomp slot, amp, EQ, cabinet, input), as NRPNs in
   // unit order; empty for modules without one (output, rig).

@@ -263,11 +263,30 @@ KernAmp::KernAmp(const InstanceInfo& info)
     statusL = x + 128.f;
 #endif
     // effect buttons I-IIII (2026-11-21): the Remote / Stage keys the rack panel lacks (panel/EffectButtonsView.h)
-    pGraphics->AttachControl(new kernamp::EffectButtonsView(cell(statusL, 184), mRack, [this] { FlushPanelWrites(); RedrawPanel(); }),
+    pGraphics->AttachControl(new kernamp::EffectButtonsView(cell(statusL, 184), mRack, [this] { FlushPanelWrites(); RedrawPanel(); },
+                                                            [this](int i, float x, float y) { ShowEffectButtonMenu(i, x, y); }),
                              kCtrlFxButtons);
     statusL += 192.f;
-    pGraphics->AttachControl(new ITextControl(cell(statusL, bar.W() - statusL), "not configured",
-      IText(13.f, IColor(255, 200, 204, 210), nullptr, EAlign::Near)), kCtrlStatus);
+    // the Morph key (Round D, 2026-12-11): CC 80 / CC 11 from the mouse; right-click = the Morph menu
+    pGraphics->AttachControl(new kernamp::MorphView(cell(statusL, 76), mRack, [this] { FlushPanelWrites(); RedrawPanel(); },
+                                                    [this](float x, float y) { ShowMorphMenu(x, y); }),
+                             kCtrlMorph);
+    statusL += 84.f;
+    pGraphics->AttachControl(new kernamp::StatusBarView(cell(statusL, bar.W() - statusL), "not configured",
+      IText(13.f, IColor(255, 200, 204, 210), nullptr, EAlign::Near), [this](float x, float y) { ShowStatusMenu(x, y); }), kCtrlStatus);
+    // hover tooltips (Round D, 2026-12-11): the bottom bar's buttons through iPlug2's own tooltips, the rack panel draws its own
+    pGraphics->EnableTooltips(true);
+    pGraphics->EnableMouseOver(true);
+    if (auto* c = pGraphics->GetControlWithTag(kCtrlLoadUi)) c->SetTooltip("Import kaos.bin: unpack your own Profiler update file (panel pages, parameters, DSP segments, factory rigs)");
+    if (auto* c = pGraphics->GetControlWithTag(kCtrlSegmentsBtn)) c->SetTooltip("Segments: choose the folder with your DSP segment files");
+    if (auto* c = pGraphics->GetControlWithTag(kCtrlLoadRig)) c->SetTooltip("Rig: open a rig file (.kipr / .krig) from anywhere");
+    if (auto* c = pGraphics->GetControlWithTag(kCtrlRigMgrBtn)) c->SetTooltip("Rig Manager: the library of rigs (folders on the left, rigs on the right) and impulse responses");
+    if (auto* c = pGraphics->GetControlWithTag(kCtrlDspInfoBtn)) c->SetTooltip("DSP Info: firmware, program, engine state and registers");
+    if (auto* c = pGraphics->GetControlWithTag(kCtrlSizeBtn)) c->SetTooltip("Size: the window scale");
+    if (auto* c = pGraphics->GetControlWithTag(kCtrlLiveBtn)) c->SetTooltip("Live mode: play the output 64 frames earlier (latency 129 instead of 193 frames)");
+#ifdef KERNAMP_RIGMANAGER_NET
+    if (auto* c = pGraphics->GetControlWithTag(kCtrlRmLinkBtn)) c->SetTooltip("RM Link: act as a Kemper device for the Rig Manager program on this network (this instance only)");
+#endif
 
     // Rig manager: the rig folder as a list over the rack panel (Rig Manager button toggles it)
     auto* rigMgr = new kernamp::RigManagerView(b.GetFromTop(kernamp::RackPanel::kH), mRack, [this]() { RedrawPanel(); },
@@ -279,6 +298,9 @@ KernAmp::KernAmp(const InstanceInfo& info)
       host.setIrLocations = [this](const std::string& v) { mConfig.irLocations = v; kernamp::SaveConfig(mConfig); };
       host.activeIr = [this]() { return ActiveIr(); };
       host.loadIr = [this](const std::string& path) { return SetIr(path); };
+      host.auditionIr = [this](const std::string& path) { return AuditionIr(path); };
+      host.stopAudition = [this]() { StopIrAudition(); };
+      host.auditioning = [this]() { return mIrAudition; };
       host.getColumns = [this]() { return mConfig.libraryColumns; };
       host.setColumns = [this](const std::string& v) { mConfig.libraryColumns = v; kernamp::SaveConfig(mConfig); };
       rigMgr->SetHost(std::move(host));
@@ -343,7 +365,7 @@ void KernAmp::ToggleDspInfo()
   if (!v) return;
   if (auto* rm = g->GetControlWithTag(kCtrlRigMgr)) rm->Hide(true);
   if (v->IsHidden()) v->Open();
-  else v->Hide(true);
+  else { StopIrAudition(); v->Hide(true); }
   RedrawPanel();
 }
 
@@ -379,8 +401,33 @@ void KernAmp::CollectIr()
   delete mIrRetired.exchange(nullptr);
 }
 
+// Audition (Round D): the IR plays as the cabinet, nothing is remembered. The first audition notes what was in use; each
+// later one only switches (a crossfade, ApplyIr). Stopping goes back to the noted cabinet (an IR, or "" = the Kemper cabinet,
+// whose switch SetIr gives back as it was). A real choice (SetIr with remember) ends the audition and keeps its IR.
+std::string KernAmp::AuditionIr(const std::string& path)
+{
+  if (path.empty()) { StopIrAudition(); return std::string(); }
+  const bool was = mIrAudition;
+  const std::string base = mIrAudition ? mIrAuditionBase : ActiveIr();
+  const std::string err = SetIr(path, false);
+  if (!err.empty()) return err;
+  mIrAudition = true;
+  mIrAuditionBase = was ? mIrAuditionBase : base;
+  return std::string();
+}
+
+void KernAmp::StopIrAudition()
+{
+  if (!mIrAudition) return;
+  const std::string base = mIrAuditionBase;
+  mIrAudition = false;
+  mIrAuditionBase.clear();
+  SetIr(base, false);
+}
+
 std::string KernAmp::SetIr(const std::string& path, bool remember)
 {
+  if (remember) { mIrAudition = false; mIrAuditionBase.clear(); }   // a real choice: the auditioned IR (or this one) is the cabinet
   CollectIr();
   const std::string before = ActiveIr();
   std::unique_ptr<IrSlot> slot(new IrSlot);
@@ -650,7 +697,7 @@ bool KernAmp::SerializeState(IByteChunk& chunk) const
       chunk.Put(&v);
     }
   if (!SerializeParams(chunk)) return false;
-  const std::string ir = ActiveIr();
+  const std::string ir = IrForState();
   chunk.PutStr(ir.c_str());   // version 5: the impulse-response cabinet ("" = the Kemper cabinet)
   return true;
 }
@@ -1193,6 +1240,7 @@ void KernAmp::ShowActionMenu(const std::vector<MenuEntry>& entries, float x, flo
   IGraphics* g = GetUI();
   IControl* panelCtrl = g ? g->GetControlWithTag(kCtrlPanel) : nullptr;
   if (!panelCtrl || entries.empty()) return;
+  if (!mUiTest.empty()) { mTestMenu = entries; return; }   // the UI test driver lists and picks it (`menu` / `pick`)
   mMenuActions.clear();
   mActionMenu.Clear();
   std::vector<IPopupMenu*> subs;
@@ -1315,7 +1363,9 @@ void KernAmp::MenuRequested(kernamp::RackMenu what, int arg, float x, float y)
       // approved point 6: A/B compare -- the stored rig against your edits
       MenuEntry ab; ab.label = "Compare with the stored rig (A/B)"; ab.separatorBefore = true; ab.checked = mRack.Comparing();
       if (mRack.CanCompare()) ab.action = [this] { mRack.ToggleCompare(); };
-      ShowActionMenu({u, r, hist, all, ab}, x, y);
+      std::vector<MenuEntry> um = {u, r, hist, all, ab};
+      for (const auto& it : kernamp::BuildRigHistoryItems(mRack)) um.push_back(it);   // back / forward through the rigs
+      ShowActionMenu(um, x, y);
       break;
     }
     case R::Knob:
@@ -1337,6 +1387,12 @@ void KernAmp::MenuRequested(kernamp::RackMenu what, int arg, float x, float y)
             if (auto* panel = dynamic_cast<kernamp::RackPanel*>(g->GetControlWithTag(kCtrlPanel))) panel->BeginKnobText(k, value);
         };
       ShowActionMenu({reset, type}, x, y);
+      break;
+    }
+    case R::Pages:   // right-click on INPUT / OUTPUT / SYSTEM / QUICK
+    {
+      std::vector<MenuEntry> m = kernamp::BuildPagesMenu(mRack, (B)arg);
+      ShowActionMenu(m, x, y);
       break;
     }
     case R::Tap:
@@ -1361,6 +1417,55 @@ void KernAmp::MenuRequested(kernamp::RackMenu what, int arg, float x, float y)
       break;
     }
   }
+}
+
+// Round D (2026-12-11, owner): the effect buttons I-IIII (left click), the Morph key (right-click) and the status line.
+void KernAmp::ShowEffectButtonMenu(int index, float x, float y)
+{
+  mTestMenuName = "effect" + std::to_string(index);
+  ShowActionMenu(kernamp::BuildEffectButtonMenu(mRack, index), x, y);
+}
+
+void KernAmp::ShowMorphMenu(float x, float y)
+{
+  mTestMenuName = "morph";
+  ShowActionMenu(kernamp::BuildMorphMenu(mRack), x, y);
+}
+
+void KernAmp::ShowStatusMenu(float x, float y)
+{
+  mTestMenuName = "status";
+  std::vector<MenuEntry> m;
+  std::string line;
+  if (IGraphics* g = GetUI())
+    if (auto* t = dynamic_cast<ITextControl*>(g->GetControlWithTag(kCtrlStatus))) line = t->GetStr();
+  MenuEntry head;
+  head.label = line.empty() ? "(no status)" : line;
+  m.push_back(head);
+  MenuEntry copy;
+  copy.label = "Copy this line";
+  copy.separatorBefore = true;
+  copy.action = [this, line] { if (IGraphics* g = GetUI()) g->SetTextInClipboard(line.c_str()); };
+  m.push_back(copy);
+  MenuEntry info;
+  info.label = "DSP Info";
+  info.action = [this] { ToggleDspInfo(); };
+  m.push_back(info);
+  MenuEntry mgr;
+  mgr.label = "Rig Manager";
+  mgr.action = [this] { ToggleRigManager(); };
+  m.push_back(mgr);
+  MenuEntry live;
+  live.label = "Live mode (play 64 frames early)";
+  live.checked = GetParam(kLiveMode)->Bool();
+  live.action = [this] { ToggleLiveMode(); };
+  m.push_back(live);
+  MenuEntry restart;
+  restart.label = "Restart the engine";
+  restart.separatorBefore = true;
+  restart.action = [this] { RequestRewarm(); };
+  m.push_back(restart);
+  ShowActionMenu(m, x, y);
 }
 
 // BROWSE in PERFORM mode: the 125 performances (five-slot submenus, blocks of 25)
@@ -1610,7 +1715,14 @@ void KernAmp::OnIdle()
     if (kernamp::RackEngine::IsFilePath(mRack.Settings().rigPath)) mConfig.rigStream = mRack.Settings().rigPath;
     kernamp::SaveConfig(mConfig);
     SeedParamsFromModel(true);
+    FlushPanelWrites();   // edits written back by RigBack / RigForward go to the DSP
     RedrawPanel();
+  }
+  if (mIrAudition)   // an audition lasts as long as the library view is open
+  {
+    IGraphics* gr = GetUI();
+    auto* rv = gr ? dynamic_cast<kernamp::RigManagerView*>(gr->GetControlWithTag(kCtrlRigMgr)) : nullptr;
+    if (!rv || rv->IsHidden()) StopIrAudition();
   }
   if (mRack.TakePedalLinksChanged())   // a pedal link toggled on the SYSTEM page: kept like the device keeps it
   {
@@ -1965,6 +2077,19 @@ void KernAmp::DumpUiTestState(const std::string& name)
     o << "fx.led" << i << " " << led.on << " " << c << "\n";
   }
   o << "fx.page " << mRack.EffectButtonPage() << "\n";
+  {
+    IGraphics* gr = GetUI();
+    auto* pn = gr ? dynamic_cast<kernamp::RackPanel*>(gr->GetControlWithTag(kCtrlPanel)) : nullptr;
+    o << "tooltip " << (pn ? pn->TooltipShown() : std::string()) << "\n";
+  }
+  o << "ir.active " << ActiveIr() << "\nir.audition " << (mIrAudition ? "1 " + mIrAuditionBase : std::string("0")) << "\nir.state " << IrForState() << "\n";
+  {
+    IGraphics* gr = GetUI();
+    auto* rv = gr ? dynamic_cast<kernamp::RigManagerView*>(gr->GetControlWithTag(kCtrlRigMgr)) : nullptr;
+    if (rv) { o << "rm.note " << rv->Note() << "\nrm.rows " << rv->RigRowCount() << "\n"; for (int i = 0; i < rv->RigRowCount() && i < 40; ++i) o << "rm.row " << rv->RigRowPath(i) << "\n"; }
+  }
+  o << "rig.back " << mRack.RigBackCount() << " rig.fwd " << mRack.RigForwardCount() << "\n";
+  o << "morph " << (mRack.MorphHasTargets() ? 1 : 0) << " " << (mRack.MorphMomentary() ? "held" : "toggle") << "\n";
   for (int i = 0; i < 4; ++i) o << "lcd.soft" << i << " " << L.softButton[(size_t)i] << (L.softButtonOn[(size_t)i] ? " [on]" : "") << "\n";
   for (int i = 0; i < 9; ++i) o << "lcd.chain" << i << " " << L.chainTag[(size_t)i] << (L.chainOn[(size_t)i] ? " [on]" : "") << "\n";
   for (int i = 0; i < 4; ++i) o << "lcd.knob" << i << " " << L.knobLabel[(size_t)i] << " = " << L.knobValue[(size_t)i] << "\n";
@@ -1997,6 +2122,44 @@ void KernAmp::RunUiTestStep()
   IControl* target = rigMgr && !rigMgr->IsHidden() ? static_cast<IControl*>(rigMgr)
                      : dspInfo && !dspInfo->IsHidden() ? dspInfo : static_cast<IControl*>(panel);
   if (cmd == "click") { in >> x >> y; target->OnMouseDown(x, y, mod); target->OnMouseUp(x, y, mod); }
+  else if (cmd == "rclick") { in >> x >> y; mod.R = true; target->OnMouseDown(x, y, mod); target->OnMouseUp(x, y, mod); }   // right click (menus)
+  else if (cmd == "hover") { in >> x >> y; panel->ForceTooltip(x, y); }                // the tooltip bubble as it shows after the delay
+  else if (cmd == "morphmenu") { ShowMorphMenu(0, 0); }                 // the bottom bar's menus (no mouse hit-test: they are IControls outside the panel)
+  else if (cmd == "statusmenu") { ShowStatusMenu(0, 0); }
+  else if (cmd == "fxmenu") { int i = 0; in >> i; ShowEffectButtonMenu(i, 0, 0); }
+  else if (cmd == "menu")   // menu [name]: writes the last native menu's entries (mTestMenu) to <name>.txt (default menu.txt): one line each
+  {
+    std::string n; in >> n;
+    std::ofstream o(mUiTestDir + (n.empty() ? "menu" : n) + ".txt");
+    o << "menu " << mTestMenuName << "\n" << kernamp::MenuToText(mTestMenu);
+  }
+  else if (cmd == "pick")   // runs the entry with this label (exact, else prefix), as a click in the native menu would
+  {
+    std::string label;
+    std::getline(in >> std::ws, label);
+    const kernamp::MenuItem* it = kernamp::FindMenuItem(mTestMenu, label);
+    std::ofstream(mUiTestDir + "pick.txt") << (it ? "ok " + it->label : "none " + label) << "\n";
+    if (it && it->action) { auto act = it->action; mTestMenu.clear(); act(); FlushPanelWrites(); RedrawPanel(); }
+  }
+  else if (cmd == "rigback") { mRack.RigBack(1); }     // the UNDO key / menu with nothing left to undo on the panel
+  else if (cmd == "rigfwd") { mRack.RigForward(1); }
+  else if (cmd == "irfolder") { std::string p; std::getline(in >> std::ws, p); if (rigMgr) rigMgr->TestSelectIrFolder(p); }
+  else if (cmd == "audition") { int r = 0; in >> r; if (rigMgr) rigMgr->TestAuditionRow(r); }   // the Audition button / Space on an IR row
+  else if (cmd == "irload") { int r = 0; in >> r; if (rigMgr) rigMgr->TestLoadIrRow(r); }       // a click on an IR row
+  else if (cmd == "irstop") { StopIrAudition(); }
+  else if (cmd == "rmaddfolder") { std::string p; std::getline(in >> std::ws, p); if (rigMgr) rigMgr->TestAddFolder(p); }   // "Add Folder..." with a path
+  else if (cmd == "rmfolder") { std::string p; std::getline(in >> std::ws, p); if (rigMgr) rigMgr->TestSelectFolder(p); }    // a click on a folder
+  else if (cmd == "rmdrag")   // rmdrag <row> [alt] <folder>: drag a list row onto a folder in the tree (Alt = copy)
+  {
+    int row = 0; std::string w, p;
+    in >> row >> w;
+    bool alt = w == "alt";
+    if (alt) in >> w;
+    std::getline(in, p);
+    p = w + p;
+    const bool ok = rigMgr && rigMgr->TestDrag(row, p, alt);
+    std::ofstream(mUiTestDir + "rmdrag.txt") << (ok ? "ok" : "not on screen") << "\n";
+  }
   else if (cmd == "rigmgr") { ToggleRigManager(); }   // the "Rig Manager" button
   else if (cmd == "dspinfo") { ToggleDspInfo(); }     // the "DSP Info" button
   else if (cmd == "rmlink") { ToggleRmLink(); }       // the "RM Link" button

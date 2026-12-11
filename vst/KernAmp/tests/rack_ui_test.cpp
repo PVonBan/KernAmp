@@ -1,6 +1,7 @@
 // The approved interface changes of 2026-12-11 that run without firmware or iPlug2: the UNDO history (PanelModel::UndoHistory),
 // A/B compare (PanelModel::SetCompare), the slots an effect may be dragged into (RackEngine::SlotAccepts) and the rig
 // listing behind the library search (ListRigFiles). Type-in values and the drag itself need firmware data: rack_e2e / the Mac.
+#include "panel/ClickMenus.h"
 #include "panel/Kipr.h"
 #include "panel/PanelModel.h"
 #include "panel/RackEngine.h"
@@ -93,6 +94,46 @@ int main() {
   CHECK(RackEngine::SlotAccepts(Module::Reverb, 180) && !RackEngine::SlotAccepts(Module::Reverb, 150));
   CHECK(RackEngine::SlotAccepts(Module::Delay, 0) && RackEngine::SlotAccepts(Module::Reverb, 0));   // an empty slot fits anywhere
   CHECK(!RackEngine::SlotAccepts(Module::Amp, 1) && !RackEngine::SlotAccepts(Module::Cab, 1));
+
+  // ---- Round D (2026-12-11): the menu helpers the UI test driver uses (labels, nesting, exact-then-prefix lookup, actions)
+  {
+    int ran = 0;
+    std::vector<MenuItem> items(3);
+    items[0].label = "Open the page";
+    items[0].action = [&] { ran = 1; };
+    items[1].label = "Position";
+    items[1].sub.resize(2);
+    items[1].sub[0].label = "0 %";
+    items[1].sub[0].action = [&] { ran = 2; };
+    items[1].sub[1].label = "100 %";
+    items[1].sub[1].checked = true;
+    items[1].sub[1].action = [&] { ran = 3; };
+    items[2].label = "Heading";   // no action: disabled
+    items[2].separatorBefore = true;
+    const MenuItem* a = FindMenuItem(items, "Open the page");
+    CHECK(a && a->action);
+    if (a) a->action();
+    CHECK(ran == 1);
+    const MenuItem* b = FindMenuItem(items, "100 %");   // inside the submenu
+    CHECK(b && b->checked);
+    if (b) b->action();
+    CHECK(ran == 3);
+    CHECK(FindMenuItem(items, "Open") != nullptr && FindMenuItem(items, "Open")->label == "Open the page");   // prefix
+    CHECK(FindMenuItem(items, "nothing like this") == nullptr);
+    const std::string txt = MenuToText(items);
+    CHECK(txt.find("Open the page") != std::string::npos && txt.find("[x]") != std::string::npos && txt.find("(off)") != std::string::npos);
+  }
+
+  // ---- a module reset to the rig's values: one undo step, only what was edited in that module
+  {
+    PanelModel rm;
+    rm.SetRig(&rig);
+    rm.SetValue(1280, 40);
+    CHECK(rm.Value(1280) == 40);
+    // 1280 belongs to no module unit of the synthetic rig, so nothing is reset; the call must not change anything
+    CHECK(!rm.ResetModuleToRig(Module::Amp));
+    CHECK(rm.Value(1281) == 6);
+  }
 
   // ---- ListRigFiles: rig files only, no hidden files, sorted by name
   const fs::path dir = fs::temp_directory_path() / ("rack_ui_test_" + std::to_string(std::rand()));

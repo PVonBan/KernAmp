@@ -245,7 +245,21 @@ class RackEngine {
   DspInfo GetDspInfo() const;
   static DspConfigInfo GetDspConfig();
   bool TakeRedraw() { const bool r = m_redraw; m_redraw = false; return r; }   // panel state changed in Idle
+  void RequestRedraw() { m_redraw = true; }
   int BrowsePos() const { return m_browsePos; }
+
+  // ---- Undo for rig changes (Round D, 2026-12-11, owner) ----
+  // Every rig change the browser applies (BROWSE / RIG keys, the library view, menus, MIDI program change, drag onto the
+  // panel) remembers the rig it left: its path and its unsaved panel edits. RigBack(n) returns to the rig n changes ago
+  // with those edits written back (as edits, so STORE still has them); RigForward(n) goes the other way. A new change
+  // clears the forward list. Preview rigs (Use as Amp / Cabinet compositions) are not remembered (the bytes are gone).
+  struct RigStep { std::string path, name; std::map<int, int> edits; };
+  size_t RigBackCount() const { return m_rigBack.size(); }
+  size_t RigForwardCount() const { return m_rigFwd.size(); }
+  std::vector<std::string> RigBackNames(size_t max) const;      // most recent first
+  std::vector<std::string> RigForwardNames(size_t max) const;   // nearest first
+  bool RigBack(int n = 1);
+  bool RigForward(int n = 1);
 
   // Rack controls -> model. HandleKnob/HandleButton return false for controls the host owns (GAIN and
   // VOLUME are host parameters in the plugin), which the caller handles itself.
@@ -302,6 +316,25 @@ class RackEngine {
   struct FxLed { bool on = false; uint32_t rgb = 0; };
   FxLed EffectButtonLed(int index) const;
   int MorphPosition() const { return m_morphPos; }   // 0 = the rig's sound, 16383 = its morph sound
+  // ---- Round D (2026-12-11, owner): click menus for Morph and the effect buttons ----
+  // Morph: the rig has morph values (the Morph button / pedal does something), the key's mode (Patch/MorphSwitchMode:
+  // On = held, Off = each press toggles), the position (0..16383, as CC 11) and the ramp times of the rig.
+  bool MorphHasTargets() const { return !m_morphTarget.empty(); }
+  bool MorphMomentary() const;
+  void SetMorphMomentary(bool on);         // an edit of the rig (STORE writes it)
+  void MorphPress(bool press) { morphButton(press); }
+  void MorphSet(int pos14);                // stop any ramp, go to the position
+  double MorphRiseSeconds() const { return morphRampSeconds(true); }
+  double MorphFallSeconds() const { return morphRampSeconds(false); }
+  // Effect button assignments (the same data as the LCD assignment page): the targets of key `index` (0..3) that are
+  // set, the firmware's list of possible targets (index 0 = "Clear"), and edits as one undo step each.
+  struct FxTarget { int slot = 0, nrpn = 0, modifier = 1; std::string name; };   // slot 1..4; modifier 0 Thru / 1 Toggle
+  std::vector<FxTarget> EffectButtonTargets(int index) const;
+  const std::vector<std::pair<int, std::string>>& EffectTargetList() const { return m_fw.matrixTargets(); }
+  bool EffectButtonSetTarget(int index, int slot, int nrpn);   // nrpn 0 clears the slot
+  bool EffectButtonSetMode(int index, int slot, int modifier);
+  int EffectButtonFreeSlot(int index) const;                   // first of the four target slots not in use, 0 if none
+  std::string EffectButtonSummary(int index) const;            // "DLY On (Toggle), A On (Thru)" or "module A on / off"
   const std::map<int, int>& MorphTargets() const { return m_morphTarget; }
   // Pedal links (SYSTEM page; the firmware's System/MIDI/VolumePedal_to_Wah, PitchPedal_to_Wah, Morph_to_Wah,
   // Morph_to_Pitch). As a 4-digit string for the config ("0011" = the firmware's defaults); "" = defaults.
@@ -454,6 +487,14 @@ class RackEngine {
   // switches module A..D like the original Remote's I-IIII (inferred, see AGENTS.md).
   void effectButton(int index, bool press);
   bool m_fxBtnHeld[4] = {false, false, false, false};
+  // rig history (RigBack / RigForward)
+  std::vector<RigStep> m_rigBack, m_rigFwd;
+  bool m_rigNavigating = false;                // the pending change is a RigBack / RigForward: record nothing
+  bool m_restoreEdits = false;                 // after the pending change loads, write these edits back
+  std::map<int, int> m_restore;
+  RigStep rigNow() const;
+  void rigApplyStep(const RigStep& t);
+  void rigRecordLeft();
   int m_fxPage = -1;                 // the effect button whose assignment page is open
   double m_fxKnobAcc[4] = {0, 0, 0, 0};
   int fxParam(int index, const char* what, int target = 0) const;   // ModMatrix/Slot<n>/[Target<t>/]<what> NRPN

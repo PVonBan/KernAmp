@@ -764,7 +764,83 @@ bool RackEngine::Idle(int settleMs) {
   if (target == m_settings.rigPath && !force) return false;
   RackSettings s = m_settings;
   s.rigPath = target;
+  const bool navigating = m_rigNavigating;
+  m_rigNavigating = false;
+  if (!navigating) rigRecordLeft();   // the rig being left, with its unsaved edits (RigBack)
   ChangeRig(s);   // live into the running engine, or a re-warm
+  if (navigating && m_restoreEdits) {   // RigBack / RigForward: the edits the rig had when it was left
+    m_restoreEdits = false;
+    std::vector<std::pair<int, int>> w;
+    for (const auto& kv : m_restore)
+      if (m_panel.Value(kv.first, -1) != kv.second) w.emplace_back(kv.first, kv.second);
+    m_restore.clear();
+    if (!w.empty()) m_panel.ApplyValues(w, false);   // edits, not undo steps (as a project reload)
+    }
+  return true;
+}
+
+// ---- undo for rig changes ----------------------------------------------------------------------------------
+
+RackEngine::RigStep RackEngine::rigNow() const {
+  RigStep r;
+  r.path = m_settings.rigPath;
+  r.edits = m_panel.Edits();
+  r.name = IsFilePath(r.path) ? rigInfo(r.path).name : r.path;
+  if (r.name.empty()) r.name = r.path.substr(r.path.find_last_of("\\/") == std::string::npos ? 0 : r.path.find_last_of("\\/") + 1);
+  return r;
+}
+
+void RackEngine::rigRecordLeft() {
+  if (!m_haveRig || m_settings.rigPath.empty() || m_settings.rigPath.rfind("preview:", 0) == 0) return;
+  m_rigBack.push_back(rigNow());
+  if (m_rigBack.size() > 30) m_rigBack.erase(m_rigBack.begin());
+  m_rigFwd.clear();
+}
+
+std::vector<std::string> RackEngine::RigBackNames(size_t max) const {
+  std::vector<std::string> v;
+  for (size_t i = m_rigBack.size(); i > 0 && v.size() < max; --i) v.push_back(m_rigBack[i - 1].name + (m_rigBack[i - 1].edits.empty() ? "" : " (edited)"));
+  return v;
+}
+
+std::vector<std::string> RackEngine::RigForwardNames(size_t max) const {
+  std::vector<std::string> v;
+  for (size_t i = m_rigFwd.size(); i > 0 && v.size() < max; --i) v.push_back(m_rigFwd[i - 1].name + (m_rigFwd[i - 1].edits.empty() ? "" : " (edited)"));
+  return v;
+}
+
+void RackEngine::rigApplyStep(const RigStep& t) {
+  m_rigNavigating = true;
+  m_restoreEdits = true;
+  m_restore = t.edits;
+  SelectRig(t.path, false);
+  ShowKnobValue("Rig", t.name);
+}
+
+bool RackEngine::RigBack(int n) {
+  // a step whose file has gone is dropped, the next older one is tried
+  while (!m_rigBack.empty() && IsFilePath(m_rigBack.back().path) && !std::ifstream(m_rigBack.back().path, std::ios::binary).good()) m_rigBack.pop_back();
+  const size_t k = m_rigBack.size();
+  if (k == 0 || n < 1) return false;
+  if ((size_t)n > k) n = (int)k;
+  const RigStep target = m_rigBack[k - (size_t)n];
+  m_rigFwd.push_back(rigNow());   // the rig being left
+  for (size_t i = k - 1; i + 1 > k - (size_t)n + 1 && i < k; --i) m_rigFwd.push_back(m_rigBack[i]);   // steps passed over, nearest last
+  m_rigBack.resize(k - (size_t)n);
+  rigApplyStep(target);
+  return true;
+}
+
+bool RackEngine::RigForward(int n) {
+  while (!m_rigFwd.empty() && IsFilePath(m_rigFwd.back().path) && !std::ifstream(m_rigFwd.back().path, std::ios::binary).good()) m_rigFwd.pop_back();
+  const size_t k = m_rigFwd.size();
+  if (k == 0 || n < 1) return false;
+  if ((size_t)n > k) n = (int)k;
+  const RigStep target = m_rigFwd[k - (size_t)n];
+  m_rigBack.push_back(rigNow());
+  for (size_t i = k - 1; i + 1 > k - (size_t)n + 1 && i < k; --i) m_rigBack.push_back(m_rigFwd[i]);
+  m_rigFwd.resize(k - (size_t)n);
+  rigApplyStep(target);
   return true;
 }
 
@@ -2193,7 +2269,10 @@ void RackEngine::HandleButton(RackButton b) {
     }
     case B::Undo: case B::Redo: {   // what was undone / redone, with its value now
       const int n = b == B::Undo ? m_panel.UndoNrpn() : m_panel.RedoNrpn();
-      if (n < 0) break;
+      if (n < 0) {   // nothing to undo on the panel: UNDO goes back to the previous rig, REDO forward again (Round D, owner)
+        if (Mode() == 2 && !m_panel.DialogOpen() && m_pendingRig.empty()) { if (b == B::Undo) RigBack(1); else RigForward(1); }
+        break;
+      }
       if (b == B::Undo) m_panel.Undo(); else m_panel.Redo();
       const std::string path = m_fw.pathFor(n);
       const std::string name = path.substr(path.rfind('/') + 1);
@@ -2323,6 +2402,79 @@ void RackEngine::effectButton(int i, bool press) {
   }
   if (!what.empty()) ShowKnobValue(std::string("Effect Button ") + kRoman[i], what);
   if (m_fxPage >= 0) updateFxPage();
+}
+
+// ---- Round D: Morph and effect-button click menus (the same state as the LCD pages and MIDI) -----------------------
+
+bool RackEngine::MorphMomentary() const {
+  const char* path = "Patch/MorphSwitchMode";
+  int mode = m_panel.Value(nrpn(path), -1);
+  if (mode < 0) {
+    const ParamFormat* f = m_fw.paramFormat(path);
+    mode = f && f->def >= 0 ? f->def : 0;
+  }
+  return mode != 0;
+}
+
+void RackEngine::SetMorphMomentary(bool on) {
+  const int n = nrpn("Patch/MorphSwitchMode");
+  if (n < 0) return;
+  m_panel.ApplyValues({{n, on ? 1 : 0}}, true);   // one undo step; a rig edit, STORE writes it
+}
+
+void RackEngine::MorphSet(int pos14) {
+  m_morphRamp.on = false;
+  setMorph(pos14);
+}
+
+std::vector<RackEngine::FxTarget> RackEngine::EffectButtonTargets(int index) const {
+  std::vector<FxTarget> out;
+  if (index < 0 || index > 3) return out;
+  const int source = fxParam(index, "Source");
+  if (source < 0 || m_panel.Value(source, 0) == 0) return out;
+  for (int t = 1; t <= 4; ++t) {
+    const int n = m_panel.Value(fxParam(index, "NRPN", t), 0), type = m_panel.Value(fxParam(index, "Type", t), 1);
+    if (n <= 0 || type == 0) continue;
+    FxTarget f;
+    f.slot = t;
+    f.nrpn = n;
+    f.modifier = m_panel.Value(fxParam(index, "Modifier", t), 1);
+    f.name = fxTargetName(n);
+    out.push_back(f);
+  }
+  return out;
+}
+
+bool RackEngine::EffectButtonSetTarget(int index, int slot, int n) {
+  if (index < 0 || index > 3 || slot < 1 || slot > 4 || Mode() != 2) return false;
+  if (fxParam(index, "NRPN", slot) < 0) return false;
+  fxSetTarget(index, slot, n);
+  m_redraw = true;
+  return true;
+}
+
+bool RackEngine::EffectButtonSetMode(int index, int slot, int modifier) {
+  if (index < 0 || index > 3 || slot < 1 || slot > 4 || (modifier != 0 && modifier != 1)) return false;
+  const int p = fxParam(index, "Modifier", slot);
+  if (p < 0) return false;
+  m_panel.ApplyValues({{p, modifier}}, true);
+  if (m_fxPage >= 0) updateFxPage();
+  m_redraw = true;
+  return true;
+}
+
+int RackEngine::EffectButtonFreeSlot(int index) const {
+  for (int t = 1; t <= 4; ++t)
+    if (m_panel.Value(fxParam(index, "NRPN", t), 0) <= 0 || m_panel.Value(fxParam(index, "Type", t), 1) == 0) return t;
+  return 0;
+}
+
+std::string RackEngine::EffectButtonSummary(int index) const {
+  const auto ts = EffectButtonTargets(index);
+  if (ts.empty()) return "module " + std::string(1, (char)('A' + (index & 3))) + " on / off";
+  std::string s;
+  for (const auto& t : ts) s += (s.empty() ? "" : ", ") + t.name + (t.modifier == 0 ? " (Thru)" : " (Toggle)");
+  return s;
 }
 
 int RackEngine::fxParam(int index, const char* what, int target) const {
@@ -2888,7 +3040,7 @@ float RackEngine::ButtonLight(RackButton b) const {
       return fw && !L.softButton[(size_t)((int)b - (int)B::Soft1)].empty() ? 1.f : 0.f;
     case B::Exit: return fw && (!L.home || L.dialog) ? 1.f : 0.f;
     case B::Store: return CanStore() || CanStoreSlot() ? 1.f : 0.f;
-    case B::Undo: return m_panel.CanUndo() ? 1.f : 0.f;
+    case B::Undo: return m_panel.CanUndo() ? 1.f : 0.f;   // the rig history works from the key without lighting it (rack_e2e: UNDO stays dark on the rig page)
     case B::Copy: return m_haveRig && (L.home || kindOf(m_panel.OpenModule()) != ClipKind::None) && !L.dialog ? 1.f : 0.f;
     case B::Paste: return CanPaste() && !L.dialog ? 1.f : 0.f;
     case B::Lock: return !L.home && kindOf(m_panel.OpenModule()) != ClipKind::None ? 1.f : 0.f;

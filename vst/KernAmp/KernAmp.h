@@ -35,6 +35,9 @@
 #include <mutex>
 #include "panel/DspInfoView.h"
 #include "panel/EffectButtonsView.h"
+#include "panel/ClickMenus.h"
+#include "panel/MorphView.h"
+#include "panel/StatusBarView.h"
 
 #include <array>
 #include <atomic>
@@ -84,7 +87,8 @@ enum EControlTags
   kCtrlDspInfoBtn, // "DSP Info" button
   kCtrlSizeBtn,   // "Size" button: window scale menu
   kCtrlRmLinkBtn, // "RM Link" button: Rig Manager network device on / off (this instance)
-  kCtrlFxButtons, // effect buttons I-IIII (the Remote's), with LEDs; right-click: assignment page
+  kCtrlFxButtons, // effect buttons I-IIII (the Remote's), with LEDs; click: menu; right-click: assignment page
+  kCtrlMorph,     // the Morph key (CC 80 / CC 11) with the position bar; right-click: Morph menu
   kCtrlSegmentsBtn // "Segments..." button: the folder with the user's DSP segment files
 };
 
@@ -156,13 +160,14 @@ private:
   IPopupMenu mRigMenu;
   IPopupMenu mModuleMenu;
   // A generic action menu (MenuRequested, the soft-key menus): entries carry their action; the item tag indexes mMenuActions.
-  struct MenuEntry {
-    std::string label;
-    std::function<void()> action;   // empty = disabled heading
-    bool checked = false;
-    bool separatorBefore = false;
-    std::vector<MenuEntry> sub;     // non-empty = a submenu
-  };
+  using MenuEntry = kernamp::MenuItem;   // label, action (empty = a disabled heading), checked, separatorBefore, sub (ClickMenus.h)
+  // UI test driver (KERNAMP_UITEST): a menu is not opened natively but kept here, so a script can list it (`menu`) and
+  // choose an entry by its label (`pick`) -- native pop-up menus cannot be driven on the build machines.
+  std::vector<MenuEntry> mTestMenu;
+  std::string mTestMenuName;
+  void ShowStatusMenu(float x, float y);
+  void ShowEffectButtonMenu(int index, float x, float y);
+  void ShowMorphMenu(float x, float y);
   IPopupMenu mActionMenu;
   std::vector<std::function<void()>> mMenuActions;
   void ShowActionMenu(const std::vector<MenuEntry>& entries, float x, float y);
@@ -249,6 +254,16 @@ private:
   struct IrSlot { std::unique_ptr<kernamp::IrConvolver> conv; std::string path; };
   std::string SetIr(const std::string& path, bool remember = true);              // "" = back to the Kemper cabinet; returns an error text ("" = fine)
   std::string ActiveIr() const { std::lock_guard<std::mutex> g(mIrMutex); return mIrPath; }
+  // IR audition (Round D, 2026-12-11, owner): play an IR from the library list without choosing it. The cabinet in use
+  // before (an IR or the Kemper cabinet) is kept; stopping the audition goes back to it (a crossfade, like any switch),
+  // choosing an IR (SetIr with remember) makes the auditioned one the cabinet. The project state and config.json keep
+  // the cabinet that was in use, not the auditioned one.
+  std::string AuditionIr(const std::string& path);   // "" stops
+  void StopIrAudition();
+  bool IrAuditioning() const { return mIrAudition; }
+  std::string IrForState() const { return mIrAudition ? mIrAuditionBase : ActiveIr(); }
+  bool mIrAudition = false;
+  std::string mIrAuditionBase;
   void ApplyIr(sample** outputs, int nOut, int nFrames);
   void CollectIr();
   void EnforceIrCabinet();                                 // UI thread, OnIdle: a rig loaded while an IR is active keeps its cabinet off

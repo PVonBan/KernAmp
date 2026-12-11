@@ -1,0 +1,105 @@
+# KernAmp UI test, Round D (2026-12-11): menus, tooltips, rig undo, IR audition, rig drag between folders.
+# @SCRATCH@ = a scratch folder the job fills (rigs copied from the firmware's own Rigs, one generated IR); never the owner's folders.
+waitready
+wait 4000
+mode 2
+wait 2500
+dump d00_start
+# --- tooltips (the bubble as it shows after the hover delay)
+hover 324 74
+dump d01_tip_input
+hover 1061 74
+dump d02_tip_output
+hover 1204 322
+dump d03_tip_rigright
+# --- right-click menus on INPUT / OUTPUT / SYSTEM / QUICK
+rclick 324 74
+menu d10_menu_input
+pick Page 1
+wait 400
+dump d11_input_page
+rclick 1061 74
+menu d12_menu_output
+rclick 292 218
+menu d13_menu_system
+rclick 383 218
+menu d14_menu_quick
+# --- Morph, the effect buttons, the status line
+morphmenu
+menu d20_menu_morph
+pick Toggle
+wait 200
+morphmenu
+menu d21_menu_morph_toggle
+pick Held
+wait 200
+dump d22_morph_held
+fxmenu 0
+menu d23_menu_fx1
+fxmenu 3
+menu d24_menu_fx4
+statusmenu
+menu d25_menu_status
+# --- undo for rig changes: two rig steps, then UNDO brings the first rig back, REDO the second
+click 1204 322
+wait 2500
+dump d30_rig1
+click 1204 322
+wait 2500
+dump d31_rig2
+rclick 426 267
+menu d32_menu_undo
+click 426 267
+wait 2500
+dump d33_after_undo
+click 470 267
+wait 2500
+dump d34_after_redo
+# --- rig drag between folders, on the scratch folder
+rigmgr
+wait 800
+rmaddfolder @SCRATCH@/A
+rmaddfolder @SCRATCH@/B
+rmfolder @SCRATCH@/A
+wait 500
+dump d40_a_start
+rmdrag 0 alt @SCRATCH@/B
+wait 500
+rmfolder @SCRATCH@/B
+wait 500
+dump d41_b_after_copy
+rmfolder @SCRATCH@/A
+wait 500
+dump d42_a_after_copy
+rmdrag 0 @SCRATCH@/B
+wait 500
+dump d43_a_after_move
+rmfolder @SCRATCH@/B
+wait 500
+dump d44_b_after_move
+# --- IR audition and crossfade
+irfolder @SCRATCH@/IR
+wait 500
+dump d50_ir_list
+audition 0
+wait 600
+dump d51_audition0
+audition 1
+wait 600
+dump d52_audition1
+irstop
+wait 600
+dump d53_stopped
+audition 0
+wait 400
+irload 0
+wait 600
+dump d54_chosen
+audition 1
+wait 400
+irstop
+wait 600
+dump d55_chosen_kept
+rigmgr
+wait 300
+dump d60_end

@@ -16,8 +16,10 @@
 // the last value the ring delivered for that NRPN, and the engine must be ready.
 #include "KemperCore.h"
 #include "panel/PerfBank.h"
+#include "panel/ClickMenus.h"
 #include "panel/Kipr.h"
 #include "panel/RackEngine.h"
+#include "panel/RigLibrary.h"
 
 #include <dirent.h>
 #include <unistd.h>
@@ -2006,6 +2008,82 @@ int main(int argc, char** argv) {
     e.SetMode(2);
     e.Idle(0);
     std::system(("rm -rf \"" + tmp + "\"").c_str());
+  }
+
+    // ROUND D (2026-12-11): rig history (UNDO / REDO across rig changes), the click menus' content and their actions
+  {
+    e.SetMode(2);
+    e.Idle(0);
+    const std::string rigsDir = e.Settings().fwDir + "/Rigs";
+    const std::vector<std::string> list = ListRigFiles(rigsDir);   // the firmware's own rigs: three different files to step through
+    auto name = [](const std::string& p) { return p.substr(p.find_last_of('/') + 1); };
+    auto settle = [&] { for (int i = 0; i < 6; ++i) e.Idle(0); };
+    if (list.size() >= 3) {
+      // coming out of PERFORM the browser rig is selected again after the debounce: wait for a file rig before the edit
+      for (int i = 0; i < 100 && e.Settings().rigPath.rfind("perf:", 0) == 0; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); e.Idle(0); }
+      e.SelectRig(list[0], false); settle();   // a known file rig of the firmware to start from
+      for (int i = 0; i < 60 && e.GetStatus() != RackEngine::kReady; ++i) { R.render(1); e.Idle(0); }
+      const std::string a = e.Settings().rigPath;
+      std::string b, c2;
+      for (const auto& p : list) if (p != a) { if (b.empty()) b = p; else if (c2.empty()) { c2 = p; break; } }
+      const int bassN = e.Firmware().nrpnFor("Stack/Tonestack/Bass");
+      const int bassA = e.Model().Value(bassN, -1);
+      e.Model().SetValue(bassN, bassA == 9000 ? 5000 : 9000);   // an unsaved edit on rig A (a panel parameter)
+      const int editedTo = e.Model().Value(bassN, -1);
+      const size_t editsA = e.Model().Edits().size();
+      e.SelectRig(b, false); settle();
+      e.SelectRig(c2, false); settle();
+      check(e.Settings().rigPath == c2 && e.RigBackCount() >= 2, "rig history: two changes recorded",
+            "back " + std::to_string(e.RigBackCount()) + ", now " + name(e.Settings().rigPath));
+      check(!e.RigBackNames(5).empty(), "rig history: names listed for the menu");
+      e.RigBack(1); settle();
+      check(e.Settings().rigPath == b && e.RigForwardCount() >= 1, "rig history: back goes to the previous rig", name(e.Settings().rigPath));
+      { std::string nm; for (const auto& s2 : e.RigBackNames(4)) nm += s2 + " | "; std::printf("  [info] rig history before the step to A: %s\n", nm.c_str()); }
+      e.RigBack(1); settle();
+      const size_t editsNow = e.Model().Edits().size();
+      for (int i = 0; i < 60 && e.GetStatus() != RackEngine::kReady; ++i) { R.render(1); e.Idle(0); }
+      R.render(1); e.Idle(0);
+      std::printf("  [info] rig history: edits right after the step %zu, after ready %zu (live changes %d)\n", editsNow, e.Model().Edits().size(), (int)e.LiveRigChanges());
+      check(e.Settings().rigPath == a && editsA > 0 && e.Model().Edits().count(bassN) && e.Model().Value(bassN, -1) == editedTo,
+            "rig history: back to rig A brings its unsaved edit back", std::to_string(e.Model().Edits().size()) + " edits (had " + std::to_string(editsA) + "), bass " + std::to_string(e.Model().Value(bassN, -1)) + " (edited to " + std::to_string(editedTo) + ")");
+      e.RigForward(2); settle();
+      check(e.Settings().rigPath == c2, "rig history: forward 2 returns to the last rig", name(e.Settings().rigPath));
+      e.RigBack(1); settle();
+      e.SelectRig(a, false); settle();   // a new change from inside the history drops the forward list
+      check(e.RigForwardCount() == 0, "rig history: a new rig change clears the forward list");
+      check(!e.RigBack(0) && e.RigBackCount() <= 30, "rig history: bounded, a zero step does nothing");
+    } else check(false, "rig history needs at least three rigs in the browse list");
+
+    // the menus: what the click menus list, and that choosing an entry acts
+    {
+      // a rig with morph values has the key / position / key-mode entries; one without says so (and still takes the key mode)
+      for (const auto& p : list) { if (e.MorphHasTargets()) break; e.SelectRig(p, false); settle(); }
+      const auto morph = BuildMorphMenu(e);
+      check(!morph.empty() && (e.MorphHasTargets() ? FindMenuItem(morph, "Key mode") != nullptr && FindMenuItem(morph, "Position") != nullptr
+                                                   : FindMenuItem(morph, "Morph: this rig has no morph values") != nullptr),
+            "Morph menu: key, position, key mode (or the no-morph heading)", std::string(e.MorphHasTargets() ? "a rig with morph: " : "no rig with morph found: ") + MenuToText(morph).substr(0, 100));
+      e.SetMorphMomentary(false);
+      check(!e.MorphMomentary(), "Morph key mode Toggle is taken (API)");
+      e.SetMorphMomentary(true);
+      check(e.MorphMomentary(), "Morph key mode Held is taken (API)");
+      if (const MenuItem* t = e.MorphHasTargets() ? FindMenuItem(morph, "Toggle: each press switches") : nullptr) {
+        t->action();
+        check(!e.MorphMomentary(), "Morph menu: key mode Toggle is taken");
+        if (const MenuItem* h = FindMenuItem(BuildMorphMenu(e), "Held: morph while the key is down")) h->action();
+        check(e.MorphMomentary(), "Morph menu: key mode Held is taken");
+      }   // (no rig with morph values among the firmware's: the menu's key-mode entries need one; the API checks above cover the mode)
+      for (int i = 0; i < 4; ++i) {
+        const auto fx = BuildEffectButtonMenu(e, i);
+        check(!fx.empty() && FindMenuItem(fx, "Press effect button") != nullptr && FindMenuItem(fx, "Assignment page") != nullptr,
+              std::string("effect button ") + std::to_string(i + 1) + " menu: press, summary, assignment page");
+      }
+      for (RackButton b : {RackButton::Input, RackButton::Output, RackButton::System, RackButton::Quick}) {
+        const auto pg = BuildPagesMenu(e, b);
+        check(!pg.empty(), "pages menu has entries", std::to_string((int)b));
+      }
+      const auto hist = BuildRigHistoryItems(e);
+      check(!hist.empty() && FindMenuItem(hist, "Back to") != nullptr, "rig history items for the UNDO menu");
+    }
   }
 
   printf("== %d passed, %d failed\n", g_pass, g_fail);

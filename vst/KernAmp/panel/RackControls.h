@@ -29,7 +29,9 @@ enum class RackMenu : int {
   Tap,         // right-click on TAP: tempo, host sync, looper
   Store,       // right-click on STORE: replace / store new / snapshot
   Undo,        // right-click on UNDO or REDO
-  Knob         // right-click on a value knob; arg = RackKnob
+  Knob,        // right-click on a value knob; arg = RackKnob
+  // Round D (2026-12-11): right-click on INPUT / OUTPUT / SYSTEM / QUICK (arg = RackButton): jump to a page, reset the module
+  Pages
 };
 
 // What the panel needs from the plugin. UI thread only.
