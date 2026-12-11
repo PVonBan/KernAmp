@@ -15,7 +15,7 @@ git -C src fetch -q origin "$BR" && git -C src checkout -q -B work FETCH_HEAD ||
 echo "branch $BR tip $(git -C src log --oneline -1) $(TZ=America/New_York date '+%-I:%M %p ET')"
 ts start; if [ ! -d src/vst/iPlug2/IPlug ]; then ( cd src && ./vst/bootstrap.sh > "$W/bootstrap.log" 2>&1 ) || { tail -5 bootstrap.log; echo BOOTSTRAP FAILED; exit 1; }; fi
 [ -f b/Makefile ] || cmake -S src/vst/KernAmp -B b -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 > cfg.log 2>&1 || { tail -15 cfg.log; echo CONFIGURE FAILED; exit 1; }
-ts bootstrapped; T="dsp_bench rack_e2e rack_ui_test rig_library_test rig_files_test ir_convolver_test resampler_test kipr_compose_test panel_probe"
+ts bootstrapped; T="dsp_bench rack_e2e rack_ui_test rig_library_test rig_files_test ir_convolver_test resampler_test kipr_compose_test panel_probe profile_e2e multi_e2e"
 make -C b -j8 $T > build.log 2>&1 || { grep -E "error" build.log | head -30; echo BUILD FAILED; exit 1; }
 ts built; echo "built $(TZ=America/New_York date '+%-I:%M %p ET')"
 RIGS=("Pea V 6505 #2" "Value Crunch #1" "Sold S+L+O crunch" "High Watt crunchy")
