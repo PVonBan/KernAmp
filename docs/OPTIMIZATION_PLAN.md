@@ -34,6 +34,11 @@ Baseline first, on the commit before the change, then the same on the branch:
 ## Next measured candidates (in order of expected worth)
 1. **Cabinet FIR kernel** (about 25 %): exact integer multiply-accumulate with an overflow guard, falling back to the
    current loop. Numerical / audio-thread work: CHAT_PROTOCOL section 5 puts it on a stronger model (Opus or Fable).
+   **Status 2026-12-11:** code on branch `perf/cabinet-fir-kernel` (commit 9fb8f54), `JitConfig::doLoopMacKernel`, off by
+   default (`KemperCoreConfig::jitMacKernel`; `KERNAMP_MACKERNEL=1` turns it on for a measurement). Unit-tested: the new
+   `doLoopMacKernelEquivalence` (kernel on vs off, whole state identical, 15 cases) passes on Linux x86_64; CI runs it on
+   macOS arm64 / x86_64 and Windows. Still for the PC / M5: the identity gate above with the switch off vs on (same rigs and
+   rates), callgrind before / after per function; turn the default on only if bit-identical and the count drops.
 2. **Remaining `renderBlock` checks** (about 17 %): the SPINSKIP PC scan, the `shiRxCount` reads (up to three per
    pass), the post-exec hook test. Each one separately measured; the order of the reads must not change behaviour.
 3. **JIT invalidation on X/Y writes into compiled code** (REVIEW_PLAN 3c): then `jitAfterFrame = 8000` can go and the
@@ -56,6 +61,7 @@ The DCI DESIGN_GUIDE.md covers DCI and TUS plug-ins; KernAmp is a fork that is c
 is a reference here, not a rule.
 
 ## Hand-off (2026-12-11, 8:12 AM ET)
+9:5x AM: the FIR kernel is on `perf/cabinet-fir-kernel` (off by default, unit-tested); next is its identity gate and callgrind run on the PC / M5.
 Done (pushed): branch `perf/render-block-jit-dispatch` (the one `renderBlock` change, unmeasured) and this plan; branch
 `smoke/hosted-mac-55539bb` (a hosted-Mac smoke test of the 55539bb artifact: bundle universal, signature valid, app starts;
 it can be deleted). Build 55539bb itself is untouched on `feature/library-view-ir-cabinet`; no tag was pushed.
