@@ -41,6 +41,8 @@ int CountRigFiles(const std::string& dir);
 // Impulse responses (.wav) directly in `dir`, and their paths sorted by name (case-insensitive).
 int CountIrFiles(const std::string& dir);
 std::vector<std::string> ListIrFiles(const std::string& dir);
+// the rig files (.kipr / .krig) directly in `dir`, sorted by name (the library search across folders, 2026-12-11)
+std::vector<std::string> ListRigFiles(const std::string& dir);
 
 // Added locations are stored as one string: paths joined by '|' (a path never holds one on any platform
 // this runs on). Split drops empty parts; Add normalises (no trailing separator), ignores duplicates and

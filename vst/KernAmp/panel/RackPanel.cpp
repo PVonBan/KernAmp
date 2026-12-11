@@ -755,6 +755,25 @@ void RackPanel::DrawLcd(IGraphics& g) {
   nvgBeginPath(vg); nvgRect(vg, lx, ly, lw, lh * 0.45f);
   nvgFillPaint(vg, nvgLinearGradient(vg, 0, ly, 0, ly + lh * 0.45f, nvgRGBAf(1, 1, 1, 0.18f), nvgRGBAf(1, 1, 1, 0)));
   nvgFill(vg);
+  // dragging an effect between chain boxes: the source dimmed, the box it would land in outlined (amber: not the amp)
+  if (mChainDown >= 0 && mChainDragged) {
+    const float k = kLcdW / 416.f;
+    auto box = [&](int i, float& bx, float& bw) {
+      const int wSlot = 30, gap = 7, wAmp = 416 - 8 * wSlot - 10 * gap;
+      int x0 = 0;
+      for (int j = 0; j <= i; ++j) { x0 += gap; if (j < i) x0 += j == 4 ? wAmp : wSlot; }
+      bx = X(kLcdX + x0 * k); bw = (i == 4 ? wAmp : wSlot) * k * s;
+    };
+    float bx, bw;
+    box(mChainDown, bx, bw);
+    nvgBeginPath(vg); nvgRect(vg, bx, Y(kLcdY + 16 * k), bw, 15 * k * s); nvgFillColor(vg, nvgRGBAf(0, 0, 0, 0.35f)); nvgFill(vg);
+    if (mChainOver >= 0 && mChainOver != mChainDown) {
+      box(mChainOver, bx, bw);
+      nvgBeginPath(vg); nvgRect(vg, bx - 1.5f * k * s, Y(kLcdY + 14.5f * k), bw + 3 * k * s, 18 * k * s);
+      nvgStrokeColor(vg, mChainOver == 4 ? nvgRGBAf(1, 0.6f, 0.1f, 0.9f) : nvgRGBAf(0.1f, 0.25f, 0.15f, 0.95f));
+      nvgStrokeWidth(vg, 2.f * k * s); nvgStroke(vg);
+    }
+  }
 }
 
 bool RackPanel::IsDirty() {
@@ -774,6 +793,44 @@ int RackPanel::KnobAt(float x, float y) const {
     if (dx * dx + dy * dy <= r * r) return k;
   }
   return -1;
+}
+
+bool RackPanel::ChainActive() const {
+  const LcdState& L = mHost->Panel().lcd;
+  return mHost->Mode() == 2 && L.home && !L.dialog && !L.noFirmware && !L.profiling && mHost->Panel().rigLoaded;
+}
+
+int RackPanel::ChainAt(float x, float y) const {
+  // the signal chain row on the LCD home page (LcdRaster: 30-wide slots, 7 gap, the amp box takes the rest; y 17..30)
+  if (!ChainActive()) return -1;
+  const float k = kLcdW / 416.f;
+  const float px = (x - X(kLcdX)) / (k * S()), py = (y - Y(kLcdY)) / (k * S());
+  if (px < 0 || px >= 416 || py < 16 || py > 31) return -1;
+  const int wSlot = 30, gap = 7, wAmp = 416 - 8 * wSlot - 10 * gap;
+  int bx = 0;
+  for (int i = 0; i < 9; ++i) {
+    bx += gap;
+    const int w = i == 4 ? wAmp : wSlot;
+    if (px >= bx && px < bx + w) return i;
+    bx += w;
+  }
+  return -1;
+}
+
+void RackPanel::BeginKnobText(RackKnob k, const std::string& initial) {
+  if (!GetUI()) return;
+  const KnobDef& d = kKnobs[(int)k];
+  const float w = 120.f * S(), h = 24.f * S();
+  const IRECT r(X(d.cx) - w / 2, Y(d.cy) - h / 2, X(d.cx) + w / 2, Y(d.cy) + h / 2);
+  mTextKnob = (int)k;
+  GetUI()->CreateTextEntry(*this, IText(14.f * S(), COLOR_BLACK, nullptr, EAlign::Center, EVAlign::Middle), r, initial.c_str());
+}
+
+void RackPanel::OnTextEntryCompletion(const char* str, int) {
+  const int k = mTextKnob;
+  mTextKnob = -1;
+  if (k >= 0 && str) mHost->KnobTextEntered((RackKnob)k, str);
+  SetDirty(false);
 }
 
 int RackPanel::ButtonAt(float x, float y) const {
@@ -828,22 +885,9 @@ void RackPanel::OnMouseDown(float x, float y, const IMouseMod& mod) {
       }
     }
   }
-  {   // the signal chain row on the LCD home page (LcdRaster: 30-wide slots, 7 gap, the amp box takes the rest; y 17..30)
-    const LcdState& L = mHost->Panel().lcd;
-    if (mHost->Mode() == 2 && L.home && !L.dialog && !L.noFirmware && !L.profiling && mHost->Panel().rigLoaded) {
-      const float k = kLcdW / 416.f;
-      const float px = (x - X(kLcdX)) / (k * S()), py = (y - Y(kLcdY)) / (k * S());
-      if (px >= 0 && px < 416 && py >= 16 && py <= 31) {
-        const int wSlot = 30, gap = 7, wAmp = 416 - 8 * wSlot - 10 * gap;
-        int bx = 0;
-        for (int i = 0; i < 9; ++i) {
-          bx += gap;
-          const int w = i == 4 ? wAmp : wSlot;
-          if (px >= bx && px < bx + w) { mHost->MenuRequested(RackMenu::Chain, i, x, y); return; }
-          bx += w;
-        }
-      }
-    }
+  {   // the signal chain row on the LCD: a click opens the box's menu (on release), a drag onto another box moves the effect
+    const int c = ChainAt(x, y);
+    if (c >= 0) { mChainDown = c; mChainOver = c; mChainDragged = false; return; }
   }
   const int b = ButtonAt(x, y);
   if (b == (int)RackButton::Tap && mod.R) { mHost->MenuRequested(RackMenu::Tap, 0, x, y); return; }
@@ -861,6 +905,12 @@ void RackPanel::OnMouseDown(float x, float y, const IMouseMod& mod) {
 }
 
 void RackPanel::OnMouseDrag(float x, float y, float dX, float dY, const IMouseMod& mod) {
+  if (mChainDown >= 0) {
+    const int over = ChainAt(x, y);
+    if (over != mChainDown || std::fabs(dX) + std::fabs(dY) > 2) mChainDragged = true;
+    if (over != mChainOver) { mChainOver = over; SetDirty(false); }
+    return;
+  }
   if (mDragKnob < 0) return;
   mKnobDragged = true;
   const KnobDef& d = kKnobs[mDragKnob];
@@ -877,6 +927,15 @@ void RackPanel::OnMouseDrag(float x, float y, float dX, float dY, const IMouseMo
 }
 
 void RackPanel::OnMouseUp(float x, float y, const IMouseMod& mod) {
+  if (mChainDown >= 0) {
+    const int from = mChainDown, to = ChainAt(x, y);
+    mChainDown = mChainOver = -1;
+    if (!mChainDragged || to == from) mHost->MenuRequested(RackMenu::Chain, from, x, y);
+    else if (to >= 0 && to != 4 && from != 4) mHost->ChainDropped(from, to);
+    mChainDragged = false;
+    SetDirty(false);
+    return;
+  }
   // a click on TYPE / BROWSE that did not turn the knob opens the type / rig list
   if (mDragKnob == (int)RackKnob::Type && !mKnobDragged) mHost->MenuRequested(RackMenu::TypeKnob, 0, x, y);
   else if (mDragKnob == (int)RackKnob::Browse && !mKnobDragged) mHost->MenuRequested(RackMenu::BrowseKnob, 0, x, y);

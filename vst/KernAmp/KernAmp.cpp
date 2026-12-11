@@ -971,6 +971,38 @@ void KernAmp::KnobReset(kernamp::RackKnob k)
   FlushPanelWrites();
 }
 
+void KernAmp::ChainDropped(int from, int to)
+{
+  using M = kernamp::Module;
+  static const M kChain[9] = {M::StompA, M::StompB, M::StompC, M::StompD, M::Amp, M::X, M::Mod, M::Delay, M::Reverb};
+  if (from < 0 || from > 8 || to < 0 || to > 8) return;
+  mRack.MoveEffect(kChain[from], kChain[to]);
+  FlushPanelWrites();
+  RedrawPanel();
+}
+
+void KernAmp::KnobTextEntered(kernamp::RackKnob k, const char* text)
+{
+  const int r = mRack.SetKnobText(k, text ? text : "");
+  if (r < 0)   // GAIN / VOLUME: host parameters, the same way KnobReset sets them
+  {
+    const int p = k == kernamp::RackKnob::Gain ? kGain : k == kernamp::RackKnob::Volume ? kRigVol : -1;
+    const char* path = p == kGain ? "Stack/Amp/Gain" : "Patch/Volume";
+    const int v = p >= 0 ? mRack.ParseValue(path, text ? text : "") : -1;
+    if (v >= 0)
+    {
+      const double norm = v / 16383.0;
+      GetParam(p)->SetNormalized(norm);
+      SendParameterValueFromUI(p, norm);
+      SyncPanelFromParams();
+      mRack.ShowKnobValue(p == kGain ? "Gain" : "Rig Volume", mRack.FormatValue(path, v));
+    }
+    else if (p >= 0) mRack.ShowKnobValue(p == kGain ? "Gain" : "Rig Volume", "?");
+  }
+  FlushPanelWrites();
+  RedrawPanel();
+}
+
 void KernAmp::ButtonPressed(kernamp::RackButton b)
 {
   using B = kernamp::RackButton;
@@ -1243,7 +1275,9 @@ void KernAmp::MenuRequested(kernamp::RackMenu what, int arg, float x, float y)
         MenuEntry a; a.label = "Replace the rig file (old one goes to Trash)"; a.action = [this] { mRack.StoreRig(false); };
         MenuEntry b; b.label = "Store as new rig"; b.action = [this] { mRack.StoreRig(true); };
         MenuEntry c; c.label = "Take a snapshot"; c.action = [this] { mRack.StoreSnapshot(); };
-        m = {a, b, c};
+        MenuEntry ab; ab.label = "Compare with the stored rig (A/B)"; ab.separatorBefore = true; ab.checked = mRack.Comparing();
+        if (mRack.CanCompare()) ab.action = [this] { mRack.ToggleCompare(); };
+        m = {a, b, c, ab};
       }
       else if (mRack.CanStoreSlot())
       {
@@ -1259,16 +1293,46 @@ void KernAmp::MenuRequested(kernamp::RackMenu what, int arg, float x, float y)
       kernamp::PanelModel& pm = mRack.Model();
       MenuEntry u; u.label = "Undo"; if (pm.CanUndo()) u.action = [this] { mRack.HandleButton(B::Undo); };
       MenuEntry r; r.label = "Redo"; if (pm.CanRedo()) r.action = [this] { mRack.HandleButton(B::Redo); };
+      // 2026-12-11 (owner, approved point 3): the history, most recent first; choosing a line undoes back to before it
+      MenuEntry hist; hist.label = "Undo history";
+      {
+        const auto lines = mRack.UndoHistory(25);
+        for (size_t i = 0; i < lines.size(); ++i)
+        {
+          MenuEntry h; h.label = lines[i];
+          const int steps = (int)i + 1;
+          h.action = [this, steps] { mRack.UndoSteps(steps); };
+          hist.sub.push_back(h);
+        }
+        if (hist.sub.empty()) { MenuEntry none; none.label = "(nothing to undo)"; hist.sub.push_back(none); }
+      }
       MenuEntry all; all.label = "Undo every change"; all.separatorBefore = true;
       if (pm.CanUndo()) all.action = [this] { for (int i = 0; i < 500 && mRack.Model().CanUndo(); ++i) mRack.Model().Undo(); };
-      ShowActionMenu({u, r, all}, x, y);
+      // approved point 6: A/B compare -- the stored rig against your edits
+      MenuEntry ab; ab.label = "Compare with the stored rig (A/B)"; ab.separatorBefore = true; ab.checked = mRack.Comparing();
+      if (mRack.CanCompare()) ab.action = [this] { mRack.ToggleCompare(); };
+      ShowActionMenu({u, r, hist, all, ab}, x, y);
       break;
     }
     case R::Knob:
     {
       const auto k = (kernamp::RackKnob)arg;
       MenuEntry reset; reset.label = "Reset to the rig's value"; reset.action = [this, k] { mRack.ResetKnob(k); };
-      ShowActionMenu({reset}, x, y);
+      // approved point 2: type a value (the text entry opens over the knob with the value it shows now)
+      MenuEntry type; type.label = "Enter value...";
+      if (k != kernamp::RackKnob::Type && k != kernamp::RackKnob::Browse)
+        type.action = [this, k] {
+          std::string label, value;
+          if (!mRack.KnobDisplay(k, label, value))
+          {
+            const char* path = k == kernamp::RackKnob::Gain ? "Stack/Amp/Gain" : k == kernamp::RackKnob::Volume ? "Patch/Volume" : nullptr;
+            const int p = k == kernamp::RackKnob::Gain ? kGain : k == kernamp::RackKnob::Volume ? kRigVol : -1;
+            if (path && p >= 0) value = mRack.FormatValue(path, (int)std::lround(GetParam(p)->GetNormalized() * 16383.0));
+          }
+          if (IGraphics* g = GetUI())
+            if (auto* panel = dynamic_cast<kernamp::RackPanel*>(g->GetControlWithTag(kCtrlPanel))) panel->BeginKnobText(k, value);
+        };
+      ShowActionMenu({reset, type}, x, y);
       break;
     }
     case R::Tap:

@@ -50,6 +50,10 @@ class RackHost {
   // mouse position. Default: nothing (the headless tests have no menu).
   virtual void RigNameClicked(float /*screenX*/, float /*screenY*/) {}
   virtual void MenuRequested(RackMenu /*what*/, int /*arg*/, float /*screenX*/, float /*screenY*/) {}
+  // Approved 2026-12-11 (owner): an effect dragged from one box of the LCD signal chain to another (0..8 as RackMenu::Chain;
+  // never 4, the amp), and a value typed into a knob's text entry (right-click > Enter value...). Default: nothing.
+  virtual void ChainDropped(int /*from*/, int /*to*/) {}
+  virtual void KnobTextEntered(RackKnob /*k*/, const char* /*text*/) {}
 };
 
 }  // namespace kernamp

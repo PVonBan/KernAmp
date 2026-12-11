@@ -167,7 +167,7 @@ class PanelModel {
   // loaded or stored, as nrpn -> value: what STORE writes into the rig file.
   const std::map<int, int>& Edits() const { return m_edited; }
   // STORE wrote the edits into the rig file: they are what the file has now (LoadedValue)
-  void ClearEdits() { for (const auto& kv : m_edited) m_loaded[kv.first] = kv.second; m_edited.clear(); Rebuild(); }
+  void ClearEdits() { SetCompare(false); for (const auto& kv : m_edited) m_loaded[kv.first] = kv.second; m_edited.clear(); Rebuild(); }
   // The value the loaded rig (with its boot stream) had when it was loaded or last stored, `def` if none: what a
   // double-click on a knob goes back to (2026-11-20)
   int LoadedValue(int nrpn, int def = -1) const { auto it = m_loaded.find(nrpn); return it == m_loaded.end() ? def : it->second; }
@@ -177,6 +177,14 @@ class PanelModel {
   bool CanRedo() const { return !m_redo.empty(); }
   void Undo();
   void Redo();
+  // The undo stack for the UNDO history menu (2026-12-11, owner): most recent step first, at most `max`. A grouped step
+  // (a type change with its defaults, a paste, a move) shows its first change and how many changes it holds.
+  struct HistoryStep { int nrpn, before, after, changes; };
+  std::vector<HistoryStep> UndoHistory(size_t max) const;
+  // A/B compare (2026-12-11, owner): on, every edited parameter plays its value as loaded / last stored, the edits are
+  // kept (no undo step, STORE still has them); off, the edits play again. Any edit or undo ends the compare first.
+  void SetCompare(bool on);
+  bool Comparing() const { return m_compare; }
 
   // ---- dialog: replaces the soft-button tabs and the page body until closed ----
   void ShowDialog(const std::string& title, const std::string& text, const std::array<std::string, 4>& buttons);
@@ -239,6 +247,7 @@ class PanelModel {
   void apply(int nrpn, int v, bool record, bool edit = true);
   std::map<int, int> m_edited;
   std::vector<Change> m_undo, m_redo;
+  bool m_compare = false;
   struct Dialog { bool open = false; std::string title, text; std::array<std::string, 4> buttons; } m_dialog;
 };
 

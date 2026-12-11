@@ -1853,22 +1853,29 @@ void RackEngine::HandleMidiNrpn(int n, int v) {
   else m_panel.SetGlobal(n, v);
 }
 
-bool RackEngine::ResetKnob(RackKnob k) {
-  int n = -1;
-  std::string path, label;
+bool RackEngine::knobTarget(RackKnob k, int& n, std::string& path, std::string& label) const {
+  n = -1;
   if (const char* p = knobPath(k)) {
     path = p;
     label = knobLabel(k);
     n = nrpn(p);
-  } else if (k >= RackKnob::Soft1 && k <= RackKnob::Soft4) {
-    if (m_prof.phase != ProfPhase::Off) return true;   // PROFILER page: Return Level, a measurement setting
+    return true;
+  }
+  if (k >= RackKnob::Soft1 && k <= RackKnob::Soft4) {
     const int i = (int)k - (int)RackKnob::Soft1;
     n = m_panel.SoftKnobNrpn(i);
     path = n >= 0 ? m_fw.pathFor(n) : std::string();
     label = m_panel.State().lcd.knobLabel[(size_t)i];
-  } else {
-    return k == RackKnob::Type || k == RackKnob::Browse;
+    return true;
   }
+  return false;
+}
+
+bool RackEngine::ResetKnob(RackKnob k) {
+  int n = -1;
+  std::string path, label;
+  if (k >= RackKnob::Soft1 && k <= RackKnob::Soft4 && m_prof.phase != ProfPhase::Off) return true;   // PROFILER page: Return Level, a measurement setting
+  if (!knobTarget(k, n, path, label)) return k == RackKnob::Type || k == RackKnob::Browse;
   if (n < 0) return true;
   int target = m_panel.LoadedValue(n, -1);
   if (target < 0) {
@@ -1881,6 +1888,129 @@ bool RackEngine::ResetKnob(RackKnob k) {
   else m_panel.SetGlobal(n, target);
   ShowKnobValue(label.empty() ? path : label, FormatValue(path.c_str(), target));
   return true;
+}
+
+namespace {
+// display text for comparing: lower case, no spaces, no '~' (the approximate-display mark)
+std::string normDisplay(const std::string& s) {
+  std::string o;
+  for (char c : s) if (c != ' ' && c != '~' && c != '\t') o += (char)std::tolower((unsigned char)c);
+  return o;
+}
+// the first number in a display text ("-12.0db" -> -12, "l50" -> 50; ',' as decimal point)
+bool firstNumber(const std::string& s, double& v) {
+  for (size_t i = 0; i < s.size(); ++i) {
+    const char c = s[i];
+    if ((c >= '0' && c <= '9') || ((c == '-' || c == '+' || c == '.' || c == ',') && i + 1 < s.size() && std::isdigit((unsigned char)s[i + 1]))) {
+      std::string t = s.substr(i);
+      for (auto& ch : t) if (ch == ',') ch = '.';
+      char* end = nullptr;
+      v = std::strtod(t.c_str(), &end);
+      return end != t.c_str();
+    }
+  }
+  return false;
+}
+std::string unitLetters(const std::string& s) {   // what is left without the number: "db", "l", "ms", "%"
+  std::string o;
+  for (char c : s) if (!std::isdigit((unsigned char)c) && c != '.' && c != ',' && c != '-' && c != '+') o += c;
+  return o;
+}
+}  // namespace
+
+int RackEngine::ParseValue(const std::string& path, const std::string& text) const {
+  const std::string want = normDisplay(text);
+  if (want.empty() || path.empty()) return -1;
+  int lo = 0, hi = 16383;
+  if (const ParamFormat* f = m_fw.paramFormat(path)) { lo = std::max(0, std::min(f->min, f->max)); hi = std::min(16383, std::max(f->min, f->max)); }
+  double target = 0;
+  const bool num = firstNumber(want, target);
+  const std::string letters = unitLetters(want);
+  int best = -1, bestSameUnit = -1;
+  double err = 1e300, errSameUnit = 1e300;
+  for (int v = lo; v <= hi; ++v) {
+    const std::string shown = normDisplay(FormatValue(path.c_str(), v));
+    if (shown == want) return v;
+    double d;
+    if (!num || !firstNumber(shown, d)) continue;
+    const double e = std::fabs(d - target);
+    if (e < err) { err = e; best = v; }
+    if (!letters.empty() && unitLetters(shown) == letters && e < errSameUnit) { errSameUnit = e; bestSameUnit = v; }
+  }
+  return bestSameUnit >= 0 ? bestSameUnit : best;
+}
+
+bool RackEngine::KnobDisplay(RackKnob k, std::string& label, std::string& value) const {
+  int n;
+  std::string path;
+  if (!knobTarget(k, n, path, label) || n < 0) return false;
+  value = FormatValue(path.c_str(), m_panel.Value(n));
+  if (label.empty()) label = path.substr(path.rfind('/') + 1);
+  return true;
+}
+
+int RackEngine::SetKnobText(RackKnob k, const std::string& text) {
+  int n;
+  std::string path, label;
+  if (!knobTarget(k, n, path, label)) return -1;
+  if (n < 0) return 0;
+  const int v = ParseValue(path, text);
+  if (v < 0) { ShowKnobValue(label.empty() ? path : label, "?"); return 0; }
+  constexpr int kFirstGlobal = 16256;
+  if (n < kFirstGlobal) m_panel.SetValue(n, v);
+  else m_panel.SetGlobal(n, v);
+  ShowKnobValue(label.empty() ? path : label, FormatValue(path.c_str(), v));
+  return 1;
+}
+
+std::vector<std::string> RackEngine::UndoHistory(size_t max) const {
+  std::vector<std::string> out;
+  for (const auto& h : m_panel.UndoHistory(max)) {
+    const std::string path = m_fw.pathFor(h.nrpn);
+    const std::string name = path.empty() ? "#" + std::to_string(h.nrpn) : path.substr(path.rfind('/') + 1);
+    std::string line = name + ": " + FormatValue(path.c_str(), h.before) + " > " + FormatValue(path.c_str(), h.after);
+    if (h.changes > 1) line += " (+" + std::to_string(h.changes - 1) + ")";
+    out.push_back(line);
+  }
+  return out;
+}
+
+void RackEngine::UndoSteps(int n) {
+  int done = 0;
+  for (; done < n && m_panel.CanUndo(); ++done) m_panel.Undo();
+  if (done) ShowKnobValue("Undo", std::to_string(done) + (done == 1 ? " step" : " steps"));
+}
+
+bool RackEngine::SlotAccepts(Module m, int t) {
+  if (t == 0) return true;
+  if (m == Module::Delay) return t >= 145 && t <= 166;
+  if (m == Module::Reverb) return t >= 177 && t <= 193;
+  return kindOf(m) == ClipKind::Stomp;
+}
+
+bool RackEngine::MoveEffect(Module from, Module to) {
+  if (from == to || kindOf(from) != ClipKind::Stomp || kindOf(to) != ClipKind::Stomp || !m_haveRig) return false;
+  const auto uf = m_panel.ModuleUnit(from), ut = m_panel.ModuleUnit(to);
+  if (uf.empty() || uf.size() != ut.size()) return false;
+  const int tf = m_panel.SlotType(from), tt = m_panel.SlotType(to);
+  if (!SlotAccepts(to, tf) || !SlotAccepts(from, tt)) {
+    ShowKnobValue("Move", "That slot cannot take this effect");
+    return false;
+  }
+  std::vector<std::pair<int, int>> w;
+  for (size_t k = 0; k < uf.size(); ++k) {
+    w.emplace_back(ut[k], m_panel.Value(uf[k]));
+    w.emplace_back(uf[k], m_panel.Value(ut[k]));
+  }
+  m_panel.ApplyValues(w, true);   // one undo step
+  ShowKnobValue(tt ? "Swapped" : "Moved", tt ? "two effect slots" : "effect to an empty slot");
+  return true;
+}
+
+void RackEngine::ToggleCompare() {
+  if (!CanCompare()) return;
+  m_panel.SetCompare(!m_panel.Comparing());
+  ShowKnobValue("Compare", m_panel.Comparing() ? "A: the stored rig" : "B: your edits");
 }
 
 bool RackEngine::HandleKnob(RackKnob k, double delta) {

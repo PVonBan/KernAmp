@@ -246,6 +246,24 @@ class RackEngine {
   // last stored; an undoable edit), or for a device setting without one, the firmware's default. False for the knobs
   // the plug-in owns (GAIN, VOLUME: host parameters); TYPE / BROWSE have nothing to reset (true, nothing done).
   bool ResetKnob(RackKnob k);
+  // ---- approved 2026-12-11 (owner, Hub board "KernAmp Rack interface as it is now", points 2-6) ----
+  // Type a value for a knob (right-click > Enter value...): `text` is read against the firmware's own display of the
+  // parameter (exact display text first, else the nearest number with the same unit letters). 1 set, 0 unreadable,
+  // -1 not a knob handled here (GAIN, VOLUME: the plug-in's host parameters, it uses ParseValue itself).
+  int SetKnobText(RackKnob k, const std::string& text);
+  bool KnobDisplay(RackKnob k, std::string& label, std::string& value) const;   // what the knob shows now (the entry's start text)
+  int ParseValue(const std::string& path, const std::string& text) const;       // raw 0..16383, -1 if nothing fits
+  // UNDO history (right-click UNDO): most recent first, "Name: before > after"; UndoSteps undoes that many steps
+  std::vector<std::string> UndoHistory(size_t max) const;
+  void UndoSteps(int n);
+  // Drag an effect between chain boxes on the LCD: the two slots swap (an empty target = a move), one undo step.
+  // DLY / REV only take their own kinds (the type ids the module-key menu uses). False if either slot cannot take the other's effect.
+  static bool SlotAccepts(Module m, int type);
+  bool MoveEffect(Module from, Module to);
+  // A/B compare: the rig as loaded / stored against the edits (PanelModel::SetCompare)
+  bool CanCompare() const { return m_haveRig && (!m_panel.Edits().empty() || m_panel.Comparing()); }
+  bool Comparing() const { return m_panel.Comparing(); }
+  void ToggleCompare();
   bool KnobValue(RackKnob k, double& v01) const;
   void HandleButton(RackButton b);
   float ButtonLight(RackButton b) const;            // see RackHost::ButtonLight
@@ -564,6 +582,7 @@ class RackEngine {
 
   enum class ClipKind { None, Stomp, Amp, Eq, Cab, Input, Rig };
   static ClipKind kindOf(Module m);
+  bool knobTarget(RackKnob k, int& nrpn, std::string& path, std::string& label) const;   // the knob's parameter; false: not ours
   void applyLocks();
   struct Clip { ClipKind kind = ClipKind::None; std::map<Module, std::vector<int>> values; } m_clip;
   std::map<Module, std::vector<std::pair<int, int>>> m_lock;   // locked module -> its values

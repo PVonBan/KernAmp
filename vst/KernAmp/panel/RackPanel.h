@@ -28,6 +28,9 @@ class RackPanel : public iplug::igraphics::IControl {
   void OnMouseUp(float x, float y, const iplug::igraphics::IMouseMod& mod) override;
   void OnMouseWheel(float x, float y, const iplug::igraphics::IMouseMod& mod, float d) override;
   bool IsDirty() override;   // also when a key backlight changed (TAP flashes on the beat)
+  void OnTextEntryCompletion(const char* str, int valIdx) override;
+  // right-click > Enter value...: a text entry over knob `k`, starting with `initial` (RackHost::KnobTextEntered gets the text)
+  void BeginKnobText(RackKnob k, const std::string& initial);
 
  private:
   float S() const { return mRECT.W() / kW; }
@@ -36,6 +39,8 @@ class RackPanel : public iplug::igraphics::IControl {
   int KnobAt(float x, float y) const;
   int ButtonAt(float x, float y) const;
   int ModeAt(float x, float y) const;
+  int ChainAt(float x, float y) const;   // box 0..8 of the LCD signal chain row under the point, -1 none
+  bool ChainActive() const;              // the chain row is showing (Browse mode, rig page, rig loaded)
 
   void DrawPanel(iplug::igraphics::IGraphics& g);
   void DrawLcd(iplug::igraphics::IGraphics& g);
@@ -59,6 +64,10 @@ class RackPanel : public iplug::igraphics::IControl {
   std::chrono::steady_clock::time_point mLastFlicker{};      // the last redraw for the PWM flicker
   // double-click on a knob resets it (RackHost::KnobReset): the last press on a knob, and whether it was dragged since
   int mLastKnobDown = -1;
+  // a press on an LCD chain box: a click opens its menu, a drag onto another box moves the effect (RackHost::ChainDropped)
+  int mChainDown = -1, mChainOver = -1;
+  bool mChainDragged = false;
+  int mTextKnob = -1;   // the knob of the open text entry
   bool mKnobDragged = false;
   std::chrono::steady_clock::time_point mLastKnobDownAt{};
 };
