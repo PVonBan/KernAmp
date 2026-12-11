@@ -25,7 +25,7 @@ mk() {    # mk <build dir> <targets...>
   make -C "$B" -j8 "$@" > "build_$B.log" 2>&1 || { grep -E "error" "build_$B.log" | head -30; echo BUILD FAILED; exit 1; }
 }
 cfg b
-T="dsp_bench multi_e2e"
+T="dsp_bench multi_e2e series_bench dsp_pipeline_test"
 case "$JOB" in e2e) T="$T rack_e2e rack_ui_test rig_library_test rig_files_test ir_convolver_test resampler_test kipr_compose_test profile_e2e";; esac
 mk b $T; ts built
 RIGS=("Pea V 6505 #2" "Value Crunch #1" "Sold S+L+O crunch" "High Watt crunchy")
@@ -53,13 +53,16 @@ stats)  # where the passes and peripheral events come from (measurement build)
   cfg bs -DCMAKE_CXX_FLAGS=-DKERNAMP_PERIPH_STATS; mk bs dsp_bench; ts "stats built"
   KERNAMP_PCHIST=1 KERNAMP_DISASM=${DISASM:-885-89a} al 300 ./bs/dsp_bench "$FW/Segments" "$FW" "$R1" 10 512 s.raw 2>&1 | grep -vE "^param|^dsp report" | head -80 ;;
 prof)   # macOS sample profile of a 40 s render, top of stack
-  al 300 ./b/dsp_bench "$FW/Segments" "$FW" "${1:-$R1}" 40 ${2:-512} p.raw > p.txt 2>&1 & pid=$!
-  sleep 8; sample "$pid" 15 -mayDie -file prof.txt > /dev/null 2>&1; wait $pid; grep -E "x real" p.txt
-  awk '/Sort by top of stack/{f=1} f' prof.txt | head -45 ;;
+  al 300 ./b/dsp_bench "$FW/Segments" "$FW" "${1:-$R1}" 240 ${2:-512} > p.txt 2>&1 & pid=$!
+  sleep 6; sample "$pid" 12 -file "$W/prof.txt" 2>&1 | tail -2; wait $pid; grep -E "x real" p.txt
+  awk '/Sort by top of stack/{f=1} f' prof.txt | head -50 ;;
 switch) # rig changes into the running engine at small buffers (6505 #2 <-> Value Crunch #1 every 2 s)
   for bl in ${*:-32 64 128}; do
     for k in 1 2; do echo "== block $bl run $k"; KERNAMP_BENCHSWITCH="$R2" al 300 ./b/dsp_bench "$FW/Segments" "$FW" "$R1" 20 "$bl" 2>&1 | grep -E "rig changes|x real|above 100" ; done
   done ;;
+series) # N instances in series without / with the DSP thread (C4)
+  ./b/dsp_pipeline_test | tail -1
+  for nb in ${SERIES:-2x512 4x512 6x512 8x512 4x128 6x128}; do al 600 ./b/series_bench "$FW/Segments" "$FW" "$R1" ${nb%x*} ${nb#*x} 10 2>&1 | tail -4; done ;;
 multi)  # series / parallel instances (multi_e2e)
   mkwav in4.wav; ts multi; al 600 ./b/multi_e2e "$FW/Segments" "$FW" "$R1" "$(rigof "Sold S+L+O crunch")" in4.wav 4 2>&1 | tail -15 ;;
 e2e)

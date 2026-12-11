@@ -20,6 +20,7 @@
 #include <string>
 
 #include "HostRate.h"
+#include "DspPipeline.h"
 #include "IPlug_include_in_plug_hdr.h"
 #include "ISender.h"
 #include "IGraphicsPopupMenu.h"
@@ -69,6 +70,7 @@ enum EParams
   kOutputGain, // output makeup gain (dB) applied AFTER the DSP; not an NRPN
   kTempoSync,  // the rig tempo (Patch/Tempo) follows the host's tempo (RackEngine host tempo)
   kLiveMode,   // Live mode: the DSP's output latency 4.4 -> 2.9 ms (RackEngine::SetLiveMode); not automatable
+  kDspThread,  // round C: this instance's DSP on its own thread, one buffer behind (DspPipeline.h); not automatable
   kNumParams
 };
 static constexpr int kNumNrpnParams = kOutputGain;  // the NRPN params are [0, kOutputGain)
@@ -301,6 +303,19 @@ private:
   // (it copied every audio block into a queue and ran an FFT on each UI idle for nothing; 2026-12-11).
   std::atomic<bool> mSpectrumActive{false};
   void SyncSpectrumUI();
+
+  // ---- DSP thread (round C, host parameter kDspThread, off by default; DspPipeline.h) ----
+  // What ProcessBlockDirect needs from the host, taken on the audio thread for each buffer: with the DSP thread the
+  // buffer is rendered on the worker while the host already prepares the next one (its time info included).
+  struct BlockCtx { int nIn = 0, nOut = 0; double tempo = 120.0, ppq = 0.0; bool running = false, offline = false; };
+  void ProcessBlockDirect(sample** inputs, sample** outputs, int nFrames, const BlockCtx& ctx);
+  void StartDspThread();                       // not real time: OnActivate, OnIdle (when the parameter is turned on)
+  void ToggleDspThread();
+  std::atomic<bool> mPipeReady{false};         // the worker exists and is set up for the current block size
+  bool mPipeInUse = false;                     // audio thread: the last buffer went through the worker
+  std::atomic<int> mPipeLatency{0};            // frames the worker adds (the block size), for ComputeLatency
+  // last member: destroyed first, so the worker has stopped before anything it uses goes
+  kernamp::DspPipeline<sample, BlockCtx> mPipe;
   // Feed the analyzer: channel 0 = dry input, channel 1 = amp output (overlaid for comparison).
   void FeedAnalyzer(sample** inputs, sample** outputs, int nIn, int nFrames);
 };

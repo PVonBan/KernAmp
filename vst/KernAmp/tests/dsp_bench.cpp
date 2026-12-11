@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
   const char* const switchRig = std::getenv("KERNAMP_BENCHSWITCH");
   const std::string rigA = argv[3];
   size_t nextSwitch = 2 * 44100, switchCount = 0, switchOver = 0, switchUntil = 0;
-  double switchWorst = 0;
+  double switchWorst = 0, curWorst = 0;
   std::vector<int32_t> in(block), l(block), r(block);
   FILE* raw = argc > 6 ? fopen(argv[6], "wb") : nullptr;
   std::vector<size_t> overFrames;   // start frame of each block above 100 % after the first second
@@ -71,11 +71,14 @@ int main(int argc, char** argv) {
       e.SelectRig(switchCount % 2 == 0 ? std::string(switchRig) : rigA);
       e.Idle(0);
       ++switchCount;
+      if (switchCount > 1) printf("  change %zu: worst block %.0f %%\n", switchCount - 1, 100.0 * curWorst);
+      curWorst = 0;
       nextSwitch += 2 * 44100;
       switchUntil = done + 44100 / 2;
     }
     const auto b0 = clk::now();
     KemperCore* core = e.BeginBlock(true);
+    if (core && switchRig && *switchRig) e.DrainWrites(*core);   // the ring carries the rig change (as in the plug-in)
     if (core) core->renderBlock(in.data(), l.data(), r.data(), n);
     if (core && tunerProbe) e.AfterRender(*core);
     e.EndBlock();
@@ -95,6 +98,7 @@ int main(int argc, char** argv) {
     if (done < switchUntil) {
       const double load = dt / ((double)n / 44100.0);
       switchWorst = std::max(switchWorst, load);
+      curWorst = std::max(curWorst, load);
       switchOver += load > 1.0;
     }
     done += n;

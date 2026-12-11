@@ -164,6 +164,9 @@ KernAmp::KernAmp(const InstanceInfo& info)
   GetParam(kTempoSync)->InitBool("Tempo Sync", true);
   // Live mode (2026-11-19): saved with the project, not automatable (switching it re-warms the engine)
   GetParam(kLiveMode)->InitBool("Live Mode", false, "", IParam::kFlagCannotAutomate);
+  // DSP thread (2026-12-11, round C): this instance's DSP on its own thread, one buffer of added latency (reported);
+  // saved with the project, off by default (DspPipeline.h)
+  GetParam(kDspThread)->InitBool("DSP Thread", false, "", IParam::kFlagCannotAutomate);
 
   for (int p = 0; p < kNumNrpnParams; ++p) { mLastSent[p] = -1; mRigValue[p].store(-1); }
 
@@ -383,6 +386,7 @@ void KernAmp::ToggleRigManager()
 
 KernAmp::~KernAmp()
 {
+  mPipe.Stop();   // the DSP thread's last buffer may still be rendering
   mRack.Release();
   delete mIrPending.exchange(nullptr);
   delete mIrRetired.exchange(nullptr);
@@ -563,6 +567,32 @@ void KernAmp::ToggleLiveMode()
   UpdateLiveButton();
 }
 
+// DSP thread (round C): the host parameter; the worker is started here (not real time) and kept until the plug-in goes
+void KernAmp::ToggleDspThread()
+{
+  const double v = GetParam(kDspThread)->Bool() ? 0.0 : 1.0;
+  GetParam(kDspThread)->Set(v);
+  SendParameterValueFromUI(kDspThread, v);   // the host saves it with the project
+  if (v > 0.5) StartDspThread();
+  UpdateLatency();
+}
+
+void KernAmp::StartDspThread()
+{
+#if IPLUG_DSP
+  if (mPipeReady.load() && mPipe.Latency() == mPipeLatency.load()) return;
+  // the audio thread does not use the worker while it is being set up (mPipeReady false); OnActivate runs with no buffer
+  // in flight
+  mPipeReady.store(false, std::memory_order_release);
+  const int block = mPipeLatency.load() > 0 ? mPipeLatency.load() : (GetBlockSize() > 0 ? GetBlockSize() : 512);
+  mPipe.Start(2, 2, block, mHostSampleRate, [this](const sample* const* in, sample* const* out, int n, const BlockCtx& c) {
+    ProcessBlockDirect(const_cast<sample**>(in), const_cast<sample**>(out), n, c);
+  });
+  mPipeLatency.store(block);
+  mPipeReady.store(true, std::memory_order_release);
+#endif
+}
+
 void KernAmp::UpdateLiveButton()
 {
   IGraphics* g = GetUI();
@@ -669,10 +699,12 @@ bool KernAmp::ConstrainEditorResize(int& w, int& h) const
 // UnserializeState returns.
 namespace {
 constexpr int32_t kStateMagic = 0x5A504832;   // "ZPH2"
-constexpr int32_t kStateVersion = 5;          // 1: rig path; 2: + panel edits; 3: the Cabinet parameter means
+constexpr int32_t kStateVersion = 6;          // 1: rig path; 2: + panel edits; 3: the Cabinet parameter means
                                               // something (1538); before, its saved value is not a choice;
                                               // 4: + the Live Mode parameter (kNumParams params; before: 10)
                                               // 5: + the impulse-response cabinet (its path, after the params)
+                                              // 6: + the DSP Thread parameter (kNumParams params; 4 and 5: 11)
+constexpr int kPreThreadStateParams = 11;     // kGain .. kLiveMode, the layout of versions 4 and 5
 constexpr int kPreLiveStateParams = 10;       // kGain .. kTempoSync, the layout before kLiveMode
 constexpr int kLegacyStateParams = 9;         // kGain .. kOutputGain, the layout before kTempoSync
 }
@@ -799,9 +831,10 @@ int KernAmp::UnserializeState(const IByteChunk& chunk, int startPos)
     RedrawPanel();
   }
   // The parameters this version saved -- not iPlug2's UnserializeParams, which reads as many as there are now:
-  // a state from before kLiveMode has 10, and the VST3 wrapper's bypass flag follows right after them.
+  // a state from before kLiveMode has 10 (versions 4 and 5: 11, before kDspThread), and the VST3 wrapper's bypass flag
+  // follows right after them.
   {
-    const int count = version >= 4 ? (int)kNumParams : kPreLiveStateParams;
+    const int count = version >= 6 ? (int)kNumParams : version >= 4 ? kPreThreadStateParams : kPreLiveStateParams;
     ENTER_PARAMS_MUTEX
     for (int p = 0; p < count && pos >= 0; ++p)
     {
@@ -1460,6 +1493,11 @@ void KernAmp::ShowStatusMenu(float x, float y)
   live.checked = GetParam(kLiveMode)->Bool();
   live.action = [this] { ToggleLiveMode(); };
   m.push_back(live);
+  MenuEntry thr;
+  thr.label = "DSP on its own thread (+1 buffer latency)";
+  thr.checked = GetParam(kDspThread)->Bool();
+  thr.action = [this] { ToggleDspThread(); };
+  m.push_back(thr);
   MenuEntry restart;
   restart.label = "Restart the engine";
   restart.separatorBefore = true;
@@ -1621,7 +1659,9 @@ int KernAmp::ComputeLatency() const
 {
   const int dsp = kernamp::RackEngine::kDspLatencyFrames
                 - (GetParam(kLiveMode)->Bool() ? (int)kernamp::RackEngine::kLiveLookahead : 0);
-  return kernamp::PluginLatencyFrames(mLatHostRate.load(), kDspSampleRate, dsp, mLatBridgeOn.load(), mLatBridgeFrames.load());
+  // the DSP thread (round C) adds one host buffer: the worker's output trails its input by DspPipeline::Latency()
+  const int thread = GetParam(kDspThread)->Bool() ? mPipeLatency.load() : 0;
+  return kernamp::PluginLatencyFrames(mLatHostRate.load(), kDspSampleRate, dsp, mLatBridgeOn.load(), mLatBridgeFrames.load()) + thread;
 }
 
 void KernAmp::UpdateLatency()
@@ -1634,6 +1674,7 @@ void KernAmp::UpdateLatency()
 
 void KernAmp::OnActivate(bool active)
 {
+  mPipe.Wait();   // the worker (DSP thread) uses the buffers below: nothing may be in flight while they change
   if (active)
   {
     mHostSampleRate = GetSampleRate();
@@ -1653,6 +1694,10 @@ void KernAmp::OnActivate(bool active)
     mLatHostRate.store(mHostSampleRate);
     mLatBridgeOn.store(mHostRateOn);
     mLatBridgeFrames.store(mHostRateOn ? mHostRate.LatencyHostFrames() : 0);
+    mPipeLatency.store(GetBlockSize() > 0 ? GetBlockSize() : 1);
+    // the DSP thread follows the new block size (already running, or wanted)
+    if (mPipeReady.load() || GetParam(kDspThread)->Bool()) StartDspThread();
+    mPipeInUse = false;   // the next buffer starts the delay line afresh
     IPlugProcessor::SetLatency(ComputeLatency());
   }
   else
@@ -1663,7 +1708,8 @@ void KernAmp::OnActivate(bool active)
 
 void KernAmp::OnIdle()
 {
-  UpdateLatency();   // Live mode switched (button, host state, automation of the stored value) -> tell the host
+  if (GetParam(kDspThread)->Bool() && !mPipeReady.load()) StartDspThread();   // turned on by the host (project state)
+  UpdateLatency();   // Live mode / DSP thread switched (button, host state, automation of the stored value) -> tell the host
   {   // recent rigs for the rig menu (real files only)
     const std::string& cur = mRack.Settings().rigPath;
     if (cur != mRecentSeen)
@@ -1805,6 +1851,35 @@ void KernAmp::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
     inputs = mTestIn;
   }
 
+  BlockCtx ctx;
+  ctx.nIn = nIn;
+  ctx.nOut = nOut;
+#if !defined(APP_API)
+  ctx.tempo = GetTempo();
+  ctx.ppq = GetPPQPos();
+  ctx.running = GetTransportIsRunning();
+#endif
+  ctx.offline = GetRenderingOffline();
+
+  // DSP thread (round C, off by default): the buffer goes to this instance's worker, the result of the previous buffer
+  // comes back (DspPipeline.h: exactly mPipe.Latency() frames late, reported to the host). Switching it on starts with
+  // that many frames of silence, switching it off drops them (the output steps once, as with Live mode).
+  const bool thread = mPipeReady.load(std::memory_order_acquire) && GetParam(kDspThread)->Bool() && nFrames <= mPipe.Latency();
+  if (thread)
+  {
+    if (!mPipeInUse) { mPipe.ResetFifo(); mPipeInUse = true; }
+    mPipe.Process(inputs, outputs, nFrames, ctx);
+    return;
+  }
+  if (mPipeInUse) { mPipe.Wait(); mPipeInUse = false; }   // the worker's last buffer must be done before rendering here
+  ProcessBlockDirect(inputs, outputs, nFrames, ctx);
+}
+
+void KernAmp::ProcessBlockDirect(sample** inputs, sample** outputs, int nFrames, const BlockCtx& ctx)
+{
+  const int nOut = ctx.nOut;
+  const int nIn = ctx.nIn;
+
   // RackEngine: claims + warms the engine on the first block after a (re)configure; while it warms, or
   // when another instance owns the engine, there is no core and we output silence. EndBlock must run
   // on every path (the guard), since teardown waits for in-flight blocks.
@@ -1820,10 +1895,10 @@ void KernAmp::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
   mRack.SetFollowHostTempo(false);
 #else
   mRack.SetFollowHostTempo(GetParam(kTempoSync)->Bool());
-  mRack.SetHostTime(GetTempo(), GetPPQPos(), GetTransportIsRunning());
+  mRack.SetHostTime(ctx.tempo, ctx.ppq, ctx.running);
 #endif
   mRack.SetLiveMode(GetParam(kLiveMode)->Bool());   // the setting the next engine warms with
-  KemperCore* core = mRack.BeginBlock(GetRenderingOffline());
+  KemperCore* core = mRack.BeginBlock(ctx.offline);
   if (!core)
   {
     for (int c = 0; c < nOut; ++c)
