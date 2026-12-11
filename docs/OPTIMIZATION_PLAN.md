@@ -54,3 +54,14 @@ The Rack layout mirrors a hardware unit: select a module, then turn a shared kno
 - **Compare and undo**: a visible before / after toggle and an undo history.
 The DCI DESIGN_GUIDE.md covers DCI and TUS plug-ins; KernAmp is a fork that is contributed back upstream, so the guide
 is a reference here, not a rule.
+
+## Hand-off (2026-12-11, 8:12 AM ET)
+Done (pushed): branch `perf/render-block-jit-dispatch` (the one `renderBlock` change, unmeasured) and this plan; branch
+`smoke/hosted-mac-55539bb` (a hosted-Mac smoke test of the 55539bb artifact: bundle universal, signature valid, app starts;
+it can be deleted). Build 55539bb itself is untouched on `feature/library-view-ir-cabinet`; no tag was pushed.
+Open: (1) install + click-test of 55539bb on the owner's M1 is waiting for the owner (the M1 is busy with installs today;
+`gh auth login` on it would let a mac-run job fetch the artifact; menus, rigs, lights and IR drop need a real session);
+(2) the `renderBlock` change needs callgrind + the identity gate with the owner's firmware (PC / M5) before it is kept;
+(3) the software-interface proposals above need a board on the DCI Design Hub ("Waiting for approval" page) before any build.
+Next, in order: (a) post the interface board on the Hub; (b) cabinet FIR kernel (stronger model); (c) remaining
+`renderBlock` checks, one measured change each; (d) the Mac install and click-test when the owner says go.
