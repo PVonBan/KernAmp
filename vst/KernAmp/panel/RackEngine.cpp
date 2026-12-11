@@ -978,7 +978,7 @@ void RackEngine::SetMode(int mode) {
   if (mode == 4 && !m_fw.loaded()) msg = "PROFILER needs the firmware data";
   m_panel.SetMode(mode, msg);
   updateProfilingView();
-  if (mode == 1) { m_panel.SetTuner(false, "", 0, 0, 0); m_tunerAt = {}; }
+  if (mode == 1) { m_panel.SetTuner(false, "", 0, 0, 0); m_tunerAt = {}; m_dspTune = -1; m_dspTuneN = 0; }
   m_redraw = true;
 }
 
@@ -1043,7 +1043,7 @@ void RackEngine::updateTuner() {
     // The cents come from the DSP's own tuner when it reports (round B, 2026-12-11; the device shows that reading): it gives
     // the deviation from the nearest note only, so the note and octave stay this detector's -- taken as the note the DSP's
     // deviation points to, so the two agree at the +-50 cent edge
-    if (m_dspTune >= 0 && now - m_dspTuneAt < std::chrono::milliseconds(300)) {
+    if (m_dspTune >= 0 && m_dspTuneN >= 8 && now - m_dspTuneAt < std::chrono::milliseconds(300)) {
       const double cents = std::max(-50.0, std::min(50.0, (m_dspTune - 8192) / 163.84));
       m = (int)std::lround(midi - cents / 100.0);
       midi = m + cents / 100.0;
@@ -2569,6 +2569,7 @@ void RackEngine::onDspValue(int id, int v) {
   }
   if (id == 15953) {   // Global/Tuner/Tune: the DSP's tuner deviation (updateTuner uses it)
     m_dspTune = v;
+    ++m_dspTuneN;
     m_dspTuneAt = std::chrono::steady_clock::now();
     return;
   }

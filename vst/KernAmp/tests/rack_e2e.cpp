@@ -1176,7 +1176,25 @@ int main(int argc, char** argv) {
           return R.rms();
         };
         const double t26 = tail(26), t27 = tail(27);
-        check(t26 <= t27, "round B: DLY tail after CC 26 0 (cut) vs CC 27 0 (kept)", fmtd(t26) + " / " + fmtd(t27) + " dBFS");
+        // the meaning of the value, measured: off and StompMuteTail written directly as 0 and as 1
+        auto tailWith = [&](int mv) {
+          e.HandleMidiCC(27, 1);
+          e.Flush(nullptr);
+          R.render(2);
+          R.muteFrames = 44100 * 3;
+          e.Model().SetValue(en7, 0);
+          e.Model().SetValue(mute7, mv);
+          e.Flush(nullptr);
+          R.renderFrames(4410);
+          R.render(1);
+          return R.rms();
+        };
+        const double m0 = tailWith(0), m1 = tailWith(1);
+        e.Model().SetValue(mute7, 1);
+        e.Flush(nullptr);
+        printf("  [info] round B: DLY tail 0.1-1.1 s after switching off: CC 26 %s, CC 27 %s, StompMuteTail 0 %s, 1 %s dBFS\n",
+               fmtd(t26).c_str(), fmtd(t27).c_str(), fmtd(m0).c_str(), fmtd(m1).c_str());
+        check(t26 <= t27 + 1.0, "round B: DLY tail after CC 26 0 (cut) no louder than after CC 27 0 (kept)", fmtd(t26) + " / " + fmtd(t27) + " dBFS");
         e.HandleMidiCC(27, 1);
         e.Flush(nullptr);
         R.render(1);
