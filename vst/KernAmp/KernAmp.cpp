@@ -1481,7 +1481,7 @@ void KernAmp::OnIdle()
       }
     }
   }
-  mSender.TransmitData(*this);   // push analyzer data + run the FFT (main thread)
+  if (mSpectrumActive.load(std::memory_order_relaxed)) mSender.TransmitData(*this);   // push analyzer data + run the FFT (main thread)
 #if IPLUG_EDITOR
   EnforceIrCabinet();
   UpdateStatusText();
@@ -1728,7 +1728,7 @@ void KernAmp::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
     }
     if (!profIo) ApplyIr(outputs, nOut, nFrames);
     AccumulateOutput(outputs, nOut, nFrames);
-    mSender.ProcessBlock(outputs, nFrames, kCtrlSpectrum, nOut);
+    if (mSpectrumActive.load(std::memory_order_relaxed)) mSender.ProcessBlock(outputs, nFrames, kCtrlSpectrum, nOut);
     return;
   }
 
@@ -1787,14 +1787,14 @@ void KernAmp::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
   }
   if (!profIo) ApplyIr(outputs, nOut, nFrames);
   AccumulateOutput(outputs, nOut, nFrames);
-  mSender.ProcessBlock(outputs, nFrames, kCtrlSpectrum, nOut);
+  if (mSpectrumActive.load(std::memory_order_relaxed)) mSender.ProcessBlock(outputs, nFrames, kCtrlSpectrum, nOut);
 }
 
 // Feed the analyzer with dry input (ch0) overlaid against amp output (ch1) for comparison.
 void KernAmp::FeedAnalyzer(sample** inputs, sample** outputs, int nIn, int nFrames)
 {
   sample* viz[2] = { (nIn > 0 && inputs && inputs[0]) ? inputs[0] : outputs[0], outputs[0] };
-  mSender.ProcessBlock(viz, nFrames, kCtrlSpectrum, 2);
+  if (mSpectrumActive.load(std::memory_order_relaxed)) mSender.ProcessBlock(viz, nFrames, kCtrlSpectrum, 2);
 }
 
 // Spectrum analyzer plumbing (mirrors the iPlug2 IPlugVisualizer example).
