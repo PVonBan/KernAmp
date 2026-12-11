@@ -67,6 +67,10 @@ namespace dsp56k
 		// JIT code writes these
 		uint32_t& pMemWriteAddress() { return m_runtimeData.m_pMemWriteAddress; }
 		uint32_t& pMemWriteValue() { return m_runtimeData.m_pMemWriteValue; }
+		uint32_t& staleCodePc() { return m_runtimeData.m_staleCodePc; }
+
+		// JitConfig::guardBridgedCode: compare the block's P words in bridged memory with the code it is compiled from
+		void emitBridgedCodeGuard(TWord _pc, TWord _memSize);
 
 		void setNextPC(const DspValue& _pc);
 

@@ -20,7 +20,9 @@
 // Mono OR stereo in -> stereo out (main out = DSP TX slot2 / slot3; in PROFILER mode right in = Return, right out = Send).
 #define PLUG_CHANNEL_IO "1-2 2-2"
 
-#define PLUG_LATENCY 0
+// The firmware's input -> output delay at 44.1 kHz (RackEngine::kDspLatencyFrames); updated at run time for Live mode and
+// other host rates (KernAmp::UpdateLatency, 2026-12-11). It was 0 before: hosts did not compensate the 4.4 ms.
+#define PLUG_LATENCY 193
 #define PLUG_TYPE 0
 // MIDI in since 2026-11-19: Program Change selects a rig (panel/MidiAssign.h). In VST3 this adds an event
 // input bus; the audio buses are unchanged.

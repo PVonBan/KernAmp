@@ -487,6 +487,66 @@ namespace dsp56k
 		return _info.hasFlag(F::WritesSRbeforeRead) || !readsSR;
 	}
 
+	void JitBlock::emitBridgedCodeGuard(const TWord _pc, const TWord _memSize)
+	{
+		auto& mem = m_dsp.memory();
+		const TWord bridged = mem.getBridgedMemoryAddress();
+		const TWord end = _pc + _memSize;
+
+		if(!bridged || end <= bridged || _memSize == 0)
+			return;
+
+		const TWord first = std::max(_pc, bridged);
+		// bridged memory lives in the P array (memTranslateAddress, MemoryBuffer): what X / Y moves write lands here
+		const TWord* const p = mem.getMemAreaPtr(MemArea_P);
+
+		const auto bail = m_asm.newLabel();
+		const auto ok = m_asm.newLabel();
+
+		{
+			// at block entry nothing is allocated yet; temps only (volatile, or saved by the trampoline on x64)
+			const RegGP base(*this);
+			const RegGP val(*this);
+#ifdef HAVE_ARM64
+			const RegGP imm(*this);
+#endif
+			TWord anchor = first;
+			m_mem.makeBasePtr(r64(base), &p[anchor], sizeof(TWord));
+
+			for(TWord a = first; a < end; ++a)
+			{
+				auto ptr = Jitmem::makeRelativePtr(&p[a], &p[anchor], r64(base), sizeof(TWord));
+				if(!isValid(ptr))
+				{
+					// out of the addressing mode's reach (AArch64: 16 KB): move the base along
+					anchor = a;
+					m_mem.makeBasePtr(r64(base), &p[anchor], sizeof(TWord));
+					ptr = Jitmem::makeRelativePtr(&p[a], &p[anchor], r64(base), sizeof(TWord));
+				}
+				m_asm.mov(r32(val), ptr);
+#ifdef HAVE_ARM64
+				m_asm.mov(r32(imm), asmjit::Imm(p[a]));
+				m_asm.cmp(r32(val), r32(imm));
+#else
+				m_asm.cmp(r32(val), asmjit::Imm(p[a]));
+#endif
+				if(a + 1 < end)
+					m_asm.jnz(bail);
+				else
+					m_asm.jz(ok);
+			}
+		}
+
+		// stale: nothing has run - leave the PC on our first word (a parent that jumped here may have dropped its own PC
+		// store, see establishesPc) and let the dispatcher recompile, see Jit::handleStaleCode
+		m_asm.bind(bail);
+		m_mem.mov(&m_runtimeData.m_staleCodePc, _pc);
+		m_mem.mov(reinterpret_cast<uint32_t*>(&m_dsp.regs().pc.var), _pc);
+		m_asm.ret();
+
+		m_asm.bind(ok);
+	}
+
 	bool JitBlock::emit(JitBlockRuntimeData& _rt, JitBlockChain* _chain, const TWord _pc, const MmuArray<JitCacheEntry>& _cache, const std::set<TWord>& _volatileP, const std::map<TWord, TWord>& _loopStarts, const std::set<TWord>& _loopEnds, bool _profilingSupport)
 	{
 		JitBlockGenerating generating(_rt);
@@ -521,6 +581,12 @@ namespace dsp56k
 		}
 #endif
 
+		getInfo(info, dsp(), _pc, m_config, _cache, _volatileP, _loopStarts, _loopEnds, &m_opCycles);
+
+		// before anything is pushed, counted or loaded: a stale block must leave exactly as it came in
+		if(m_config.guardBridgedCode && !isFastInterrupt)
+			emitBridgedCodeGuard(_pc, info.memSize);
+
 		PushAllUsed pm(*this);
 
 		auto loopBegin = m_asm.newNamedLabel("loopBegin");
@@ -529,8 +595,6 @@ namespace dsp56k
 		asmjit::BaseNode* cursorInsertIncreaseInstructionCount = m_asm.cursor();	// inserted later
 
 		uint32_t blockFlags = 0;
-
-		getInfo(info, dsp(), _pc, m_config, _cache, _volatileP, _loopStarts, _loopEnds, &m_opCycles);
 
 		const auto pcNext = _pc + info.memSize;
 

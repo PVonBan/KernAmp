@@ -51,6 +51,11 @@ namespace dsp56k
 		static Jit* toJitPtr(DspRegs* _regs);
 		void notifyProgramMemWrite(const TWord _offset);
 
+		// JitConfig::guardBridgedCode: a block found its code changed and left without running; recompile it
+		bool hasStaleCode() const { return m_runtimeData.m_staleCodePc != g_pcInvalid; }
+		void handleStaleCode();
+		uint64_t getStaleCodeCount() const { return m_staleCodeCount; }
+
 		void run(TWord _pc) noexcept;
 		void runCheckPMemWrite(TWord _pc) noexcept;
 		void runCheckPMemWriteAndModeChange(TWord _pc) noexcept;
@@ -110,6 +115,7 @@ namespace dsp56k
 		void checkPMemWrite() noexcept;
 		void moveLoopEnd(TWord _begin, TWord _end);
 
+		uint64_t m_staleCodeCount = 0;
 		DSP& m_dsp;
 		JitTrampoline m_trampoline;
 

@@ -47,6 +47,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <string>
@@ -180,12 +181,17 @@ int main(int argc, char** argv)
     cfg.entry = 0x802;          // the standard fast-boot shortcut (not REALBOOT)
     cfg.spinSkip = { 0x893 };   // 14.2.1 idle-loop PC -- bit-exact speedup
     cfg.instrPerFrame = 44000;
-    // JIT from frame 8000, not 2 (2026-11-18): around frame 2800-4600 the firmware's boot-time linker
-    // patches code in the shared RAM through X writes, which the JIT does not track, so code it compiled
-    // before the patch ran stale and every rig came out ~1.1 dB off the interpreter. From frame 8000 the
-    // linker is done and the JIT compiles the patched code (output bit-identical to the interpreter on
-    // the Crunch rigs). Do not go back to <= 1: that switches modes right as post-load NRPNs are processed.
-    cfg.jitAfterFrame = useJit ? 8000 : -1;
+    // JIT from frame 8000, not 2 (2026-11-18): the firmware's start-up code (the linker at P:$19F2, the code loader at
+    // P:$1F27) is a set of long DO loops. The interpreter runs a DO loop to its end in one call; the JIT leaves it between
+    // blocks and services interrupts on the way, so a JIT that runs them boots into a slightly different state (every rig
+    // ~1.1 dB off the interpreter in 2026-11; -49 to -86 dB with today's engine). It was thought to be code rewritten
+    // behind the JIT's back; JitConfig::guardBridgedCode (2026-12-11) now covers that and found none during the boot.
+    // Do not go to <= 1: that means "after the rig load", which switches modes right as post-load NRPNs are processed.
+    // KERNAMP_JITAFTER=<n> overrides (measurement).
+    {
+        const char* e = std::getenv("KERNAMP_JITAFTER");
+        cfg.jitAfterFrame = !useJit ? -1 : (e && *e ? std::atoi(e) : 8000);
+    }
 
     KemperCore core(cfg);
     if (!core.boot()) {
@@ -243,7 +249,7 @@ int main(int argc, char** argv)
         fprintf(stderr, "BOOT_PHASE  frames=%zu wall=%.3fs audio=%.3fs ratio=%.4fx (%s)\n",
                 timing.rigLoadedFrame, bootWallSec, bootAudioSec, bootRatio,
                 !useJit ? "interpreter" :
-                    (cfg.jitAfterFrame <= 1 ? "interpreter, pre-JIT" : "JIT-eligible from frame 8000"));
+                    (cfg.jitAfterFrame <= 1 ? "interpreter, pre-JIT" : "JIT-eligible from jitAfterFrame"));
         fprintf(stderr, "AMP_PHASE   frames=%zu wall=%.3fs audio=%.3fs ratio=%.2fx%s\n",
                 ampFrames, ampWallSec, ampAudioSec, ampRatio,
                 ampRatio < 1.0 ? "  *** BELOW REALTIME ***" : (ampRatio < 1.10 ? "  ** thin margin **" : ""));

@@ -1284,7 +1284,16 @@ namespace dsp56k
 	bool DSP::memWrite( EMemArea _area, TWord _offset, TWord _value )
 	{
 		aarTranslate(_area, _offset);
+		const auto area = _area;	// dspWrite may translate a bridged X / Y address to P
 		const bool res = mem.dspWrite( _area, _offset, _value );
+		/*	Bridged memory is one array for P, X and Y: an X or Y write there can be a write to code. The opcode cache keeps
+			the decoded instruction TYPE per address, so a nop rewritten to an inc through X still ran as a nop (2026-12-11,
+			UnitTests::bridgedCodeWrittenThroughXY). Only P writes reset it before (memWriteP); the JIT has its own check,
+			JitConfig::guardBridgedCode. Costs a compare per interpreter write; the reset only above the bridged address.
+		*/
+		const TWord bridged = mem.getBridgedMemoryAddress();
+		if(area != MemArea_P && bridged && _offset >= bridged && _offset < m_opcodeCache.size())
+			notifyProgramMemWrite(_offset);
 		if(g_memWriteHook)
 			g_memWriteHook(g_memWriteHookCtx, _area, _offset, _value);
 		return res;

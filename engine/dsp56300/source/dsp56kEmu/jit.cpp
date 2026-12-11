@@ -269,6 +269,17 @@ namespace dsp56k
 		});
 	}
 
+	void Jit::handleStaleCode()
+	{
+		const TWord pc = m_runtimeData.m_staleCodePc;
+		m_runtimeData.m_staleCodePc = g_pcInvalid;
+		++m_staleCodeCount;
+
+		// as for a P write at the block's first word: the block goes in every chain, and so do the blocks linked to it
+		notifyProgramMemWrite(pc);
+		m_dsp.notifyProgramMemWrite(pc);
+	}
+
 	void Jit::run(const TWord _pc) noexcept
 	{
 		const auto* block = m_currentChain->getBlockUnsafe(_pc);

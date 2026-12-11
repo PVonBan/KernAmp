@@ -56,3 +56,14 @@ dsp56300 resync, firmware-free regression test). Contribution PR 4 (click menus 
 hand check.
 
 ## Hand-off (each round appends one line: date, round, done, branch tip, open items)
+- 2026-12-11, round A (Opus), 1:26-2:55 PM ET. Done: (1) latency reported to the host: 193 frames at 44.1 kHz, 129 in Live
+  mode, scaled + resampler at other rates (48 kHz: 323 / 253), followed on the idle timer; `resampler_test` checks it at 5 rates
+  (impulse within 1 frame), UI test `latency.txt` on the M1 app at 48 kHz: 323 -> 253 -> 323. (2) JIT: bridged-code guard
+  (`JitConfig::guardBridgedCode`, on) + the interpreter's opcode cache reset on X / Y writes to bridged code; unit test
+  `bridgedCodeWrittenThroughXY` (arm64 + x86-64). JIT = interpreter bit for bit on the 4 gate rigs + init.kipr (dsp_bench 10 s)
+  and on the 14.2.1 crunch stream (kernamp_render, 8 slots); the 6505 #2 -43 dB residue was already gone. **`jitAfterFrame = 8000`
+  stays**: the boot difference is the interpreter running long DO loops atomically (linker P:$19F2, loader P:$1F27) while the
+  JIT services interrupts, not stale code (guard: 0 recompiles); JIT from frame 2 = -49 to -86 dB vs the interpreter. Identity
+  gate MD5s unchanged. Installed on the M1 (App + VST3, new bundles, arm64, ad-hoc signed); UI walkthrough 74/74 steps.
+  Branch tip: see `release/2026-12-11` (merged from `roundA/latency-jit`). Open: latency not yet checked in a real host's track
+  alignment; `jit_vs_interp` tool added for any later boot-timing work; nothing for the owner's ears from this round.

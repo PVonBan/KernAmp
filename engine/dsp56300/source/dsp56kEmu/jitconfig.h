@@ -20,6 +20,21 @@ namespace dsp56k
 		uint32_t maxInstructionsPerBlock = 0;
 		bool memoryWritesCallCpp = false;
 
+		/*	Bridged memory (Memory::getBridgedMemoryAddress, the DSP56720's shared RAM from $030000 up on the Kemper) is ONE
+			array seen as P, X and Y. A move to X or Y there can therefore rewrite code - and only P writes (movem / movep)
+			tell the JIT, so a block compiled earlier would keep running the old instructions. The Kemper firmware's start-up
+			linker (P:$19F2) patches code in shared RAM with X moves - before that code has first run, so on the gate rigs
+			nothing was ever recompiled (2026-12-11); the guard is there for the case where it has.
+
+			With this on, every block with P words at or above the bridged address checks those words on entry against
+			the opcodes it was compiled from - in effect the fetch the hardware does - and if one differs it leaves at once,
+			before it has changed anything, with the DSP PC on its first word and JitRuntimeData::m_staleCodePc set. The
+			dispatcher (DSP::execJit) then destroys it (and the blocks linked to it, as for a P write) and the next exec
+			compiles the current code. Exact for every writer - JIT blocks, the interpreter, DMA, the host, the peer core
+			- and costs nothing for blocks below the bridged address. Off by default (other devices have no such writes).
+		*/
+		bool guardBridgedCode = false;
+
 		// 16 bit compatibility mode for AGU operations are not supported by default, set to true if needed
 		bool support16BitSCMode = false;
 

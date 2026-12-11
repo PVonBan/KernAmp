@@ -92,6 +92,9 @@ class RackEngine {
   // SetLiveMode, then the engine follows at once (KemperCore::setOutputLookahead, no re-warm; the output steps
   // by 64 frames once when it changes).
   static constexpr size_t kLiveLookahead = 64;
+  // Input -> main output delay of the firmware at 44.1 kHz, Live mode off (research/latency_probe: an impulse in frame
+  // n comes out in frame n + 193, every rig, JIT and interpreter); reported to the host (KernAmp::UpdateLatency)
+  static constexpr int kDspLatencyFrames = 193;
   void SetLiveMode(bool on) { m_live.store(on, std::memory_order_relaxed); }
   bool LiveMode() const { return m_live.load(std::memory_order_relaxed); }
   // Tear down; the next block may claim again. The next engine plays the same rig AND every panel change

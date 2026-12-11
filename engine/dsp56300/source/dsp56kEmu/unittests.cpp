@@ -5,6 +5,8 @@
 #include "hdi08queue.h"
 #include "interrupts.h"
 
+#include <iostream>
+
 
 namespace dsp56k
 {
@@ -8450,6 +8452,7 @@ namespace dsp56k
 		doLoopBodyInRegisters();
 		doLoopBodyInRegistersEquivalence();
 		doLoopMacKernelEquivalence();
+		bridgedCodeWrittenThroughXY();
 		blockOnExtensionWord();
 		dmaDelayedBlockTransfer();
 		dmaBlockTriggeredByRequest();
@@ -9132,6 +9135,129 @@ namespace dsp56k
 		56 bits (the kernel declines, the plain loop sets V and L), modulo addressing, a scaling mode (declined), and a loop
 		whose X addresses would run below 0 (declined).
 	*/
+	/*	Bridged memory is one array seen as P, X and Y, so an X or Y move there rewrites code (the Kemper's shared RAM from
+		$030000 up; this test uses the same layout on a DSP of its own - the fixture's P ends below its bridged address).
+		JitConfig::guardBridgedCode: a block compiled from the old code notices on entry and is recompiled. Each case calls
+		the code once (compiles it, linked to the jsr), rewrites it, calls it again: the second call must run the new
+		instruction (inc a), as the interpreter does. Without the guard the JIT kept running the nop.
+	*/
+	void UnitTests::bridgedCodeWrittenThroughXY()
+	{
+		constexpr TWord bridged = 0x30000;
+		constexpr TWord incA = 0x000008;
+
+		struct Case { const char* name; TWord target; TWord patched; int how; };
+		// how: 0 = move x0,x:>abs  1 = move y0,y:(r1)  2 = host write to X between the calls  3 = move x0,x:(r1) y0,y:(r4)
+		const Case cases[] = {
+			{"x absolute", bridged + 0x100, bridged + 0x100, 0},
+			{"y via r1", bridged + 0x110, bridged + 0x110, 1},
+			{"second word, parallel x:y", bridged + 0x120, bridged + 0x121, 3},
+			{"host write", bridged + 0x130, bridged + 0x130, 2},
+		};
+
+		// mode 0 = interpreter, 1 = JIT with the guard, 2 = JIT without it (the old behaviour, logged only)
+		for(int mode = 0; mode < 3; ++mode)
+		{
+			Peripherals56362 px;
+			Peripherals56367 py;
+			Memory m(g_defaultMemoryValidator, 0x40000, 0x40000, bridged);
+			DSP d(m, &px, &py);
+			d.setIprMasking(false);
+
+			auto config = d.getJit().getConfig();
+			config.guardBridgedCode = mode == 1;
+			d.getJit().setConfig(config);
+
+			auto put = [&](const char* _text, TWord _pc)
+			{
+				const auto r = assembler.assemble(_text);
+				if(!r.success())
+					throw std::string("Assembly failed for: ") + _text;
+				m.set(MemArea_P, _pc, r.word[0]);
+				if(r.wordCount > 1)
+					m.set(MemArea_P, _pc + 1, r.word[1]);
+				return _pc + r.wordCount;
+			};
+			auto run = [&](const TWord _until)
+			{
+				for(int i = 0; i < 1000 && d.getPC().toWord() != _until; ++i)
+				{
+					if(mode == 0)	d.execInterpreter();
+					else			d.execJit();
+				}
+				if(d.getPC().toWord() != _until)
+					throw std::string("bridgedCodeWrittenThroughXY: target not reached");
+			};
+
+			TWord codeBase = 0x100;
+
+			for(const auto& c : cases)
+			{
+				d.setALU(false, TReg56(static_cast<TReg56::MyType>(0)));
+				d.x0(incA);
+				d.y0(incA);
+				d.regs().r[1].var = static_cast<int32_t>(c.patched);
+				d.regs().r[4].var = static_cast<int32_t>(c.patched);
+				d.set_m(1, 0xffffff);
+				d.set_m(4, 0xffffff);
+
+				for(TWord a = c.target; a <= c.patched; ++a)
+					put("nop", a);
+				put("rts", c.patched + 1);
+
+				auto jsr = [&](TWord _pc)	// jsr >target (the assembler takes only short addresses for jsr)
+				{
+					m.set(MemArea_P, _pc, 0x0bf080);
+					m.set(MemArea_P, _pc + 1, c.target);
+					return _pc + 2;
+				};
+				TWord pc = jsr(codeBase);
+				const auto afterFirstCall = pc;
+				if(c.how == 0)
+				{
+					std::stringstream ss;
+					ss << "move x0,x:>$" << std::hex << c.patched;
+					pc = put(ss.str().c_str(), pc);
+				}
+				else if(c.how == 1)	pc = put("move y0,y:(r1)", pc);
+				else if(c.how == 3)	pc = put("move x0,x:(r1) y0,y:(r4)", pc);
+				pc = jsr(pc);
+				const auto done = pc;
+				put("nop", pc);
+				// Memory::set does not tell the JIT; this does (and sizes its tables), as after the Kemper's segment preload
+				d.clearOpcodeCache(c.patched + 1);
+				d.clearOpcodeCache(done);
+
+				d.setPC(codeBase);
+				run(afterFirstCall);
+				verify(d.aluA().var == 0);
+				if(c.how == 2)
+				{
+					m.set(MemArea_X, c.patched, incA);
+					// a host write tells nobody: the interpreter needs the notification (as everywhere), the guard does not
+					if(mode == 0)
+						d.clearOpcodeCache(c.patched);
+				}
+				run(done);
+
+				const bool ok = m.get(MemArea_P, c.patched) == incA && d.aluA().var == 1 && d.regs().sp.var == 0;
+				if(mode == 2)
+				{
+					std::cerr << "bridged code rewrite '" << c.name << "' without the guard: a = " << std::hex << d.aluA().var << std::dec << (ok ? " (new code ran)" : " (old code ran)") << std::endl;
+				}
+				else if(!ok)
+				{
+					std::cerr << "bridged code rewrite '" << c.name << "' mode " << mode << ": P " << std::hex << m.get(MemArea_P, c.patched) << " a " << d.aluA().var << " sp " << d.regs().sp.var << std::dec << std::endl;
+					verify(false);
+				}
+				codeBase += 0x10;
+			}
+
+			if(mode == 1)
+				verify(d.getJit().getStaleCodeCount() >= 4);
+		}
+	}
+
 	void UnitTests::doLoopMacKernelEquivalence()
 	{
 		auto setOption = [this](const bool _on)

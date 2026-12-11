@@ -362,6 +362,10 @@ void KemperCore::Impl::configureJit()
         static const int env = [] { const char* e = std::getenv("KERNAMP_SKIPFULL"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
         dsp.setFrameSyncSkipFullStep(env < 0 ? cfg.jitSkipFullStep : env == 1);
     }
+    {   // KERNAMP_CODEGUARD=0 / 1 overrides (measurement)
+        static const int env = [] { const char* e = std::getenv("KERNAMP_CODEGUARD"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
+        jcfg.guardBridgedCode = env < 0 ? cfg.jitGuardBridgedCode : env == 1;
+    }
     dsp.getJit().setConfig(jcfg);
 
     if (cfg.jitInterpHi > cfg.jitInterpLo)
@@ -835,6 +839,7 @@ void KemperCore::setOutputLookahead(size_t n) {
     if (n) m_impl->laRingCode = m_impl->mem.get(MemArea_P, 0x38) == 0x07df62 && m_impl->mem.get(MemArea_P, 0x39) == 0x075f68;
 }
 size_t KemperCore::outputLookahead() const { return m_impl->cfg.outputLookahead; }
+uint64_t KemperCore::staleCodeRecompiles() const { return m_impl->dsp.getJit().getStaleCodeCount(); }
 uint64_t KemperCore::lookaheadMismatches() const { return m_impl->laMismatches; }
 uint64_t KemperCore::lookaheadFallbacks() const { return m_impl->laFallbacks; }
 void KemperCore::setHooks(const KemperCoreHooks& h) { m_impl->hooks = h; }

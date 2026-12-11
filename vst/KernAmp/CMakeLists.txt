@@ -223,6 +223,14 @@ target_link_libraries(multi_e2e PRIVATE kernamp_panel kempercore_z)
 target_include_directories(multi_e2e PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(multi_e2e PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 
+# JIT vs interpreter side by side, memory compared every few frames: where the JIT drifts (BYOF data required at run time).
+add_executable(jit_vs_interp tests/jit_vs_interp.cpp)
+target_link_libraries(jit_vs_interp PRIVATE kempercore_z)
+set_target_properties(jit_vs_interp PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+if(MSVC)
+  target_compile_definitions(jit_vs_interp PRIVATE _USE_MATH_DEFINES NOMINMAX)
+endif()
+
 # PROFILER mode end to end: profile two "reference amps" through Send/Return, store, reload, compare (BYOF data).
 add_executable(profile_e2e tests/profile_e2e.cpp panel/RackEngine.cpp)
 target_link_libraries(profile_e2e PRIVATE kernamp_panel kempercore_z)

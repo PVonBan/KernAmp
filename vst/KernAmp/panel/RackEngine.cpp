@@ -549,7 +549,20 @@ void RackEngine::EndBlock() {
 DspConfigInfo RackEngine::GetDspConfig() {
   // jitAfterFrame / instrPerFrame / message gaps: the values verified against the interpreter and by ear
   // (AGENTS.md); spinSkip is the 14.2.x idle loop (the P program is the same in 14.2.1 and 14.2.2)
-  return DspConfigInfo{0x802, 0x893, 44000, 200, 40, 8000, 44100.0};
+  // jitAfterFrame 8000: the boot runs on the interpreter until the firmware's start-up code is done (2026-12-11, round A,
+  // M1, 14.2.2: a JIT start at frame 5000 or later gives the interpreter's output bit for bit, 4600 or earlier does not).
+  // Not stale code -- JitConfig::guardBridgedCode recompiled nothing during the boot -- but the two time models: the
+  // interpreter runs a DO loop to its end in one call, no interrupt in between, while the JIT leaves it between blocks and
+  // services interrupts. The start-up linker (P:$19F2) and the code loader (P:$1F27) are long DO loops, and a JIT that runs
+  // them boots into a slightly different state: -49 to -86 dB against the interpreter on the 4 gate rigs + init.kipr, for
+  // ever after. Running only those ranges on the interpreter does not give it back (the JIT reaches them through linked
+  // blocks). So the JIT waits; it would only save ~1.3 s of warm-up. KERNAMP_JITAFTER=<n> overrides for a comparison
+  // (-1 = interpreter only).
+  static const int jitAfter = [] {
+    const char* e = std::getenv("KERNAMP_JITAFTER");
+    return e && *e ? std::atoi(e) : 8000;
+  }();
+  return DspConfigInfo{0x802, 0x893, 44000, 200, 40, jitAfter, 44100.0};
 }
 
 void RackEngine::snapshot() {

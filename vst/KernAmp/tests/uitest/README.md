@@ -20,7 +20,7 @@ Script steps (coordinates in the 1400 x 392 panel design space; `#` starts a com
 | `mode n` | turn the mode knob: 0 off, 1 tuner, 2 browser, 3 perform, 4 profiler |
 | `pc n` | a MIDI Program Change with data byte n (0..127), handed over like one from the host |
 | `rmlink` | the "RM Link" button (Rig Manager network device on / off) |
-| `live` | the "Live" button (Live mode on / off; `dump` writes `live <frames early> mismatches <n> load <x>`) |
+| `live` | the "Live" button (Live mode on / off; `dump` writes `live <frames early> mismatches <n> load <x>` and `latency <frames>`, what the host is told) |
 | `dspinfo` | open / close the DSP info page (clicks go to it while it is open) |
 | `rigmgr` | open / close the rig manager (clicks, wheel and keys go to it while it is open) |
 | `key up\|down\|esc` | key press (rig manager: previous / next rig, close) |

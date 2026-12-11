@@ -63,10 +63,25 @@ Kemper Profiler 自己的 DSP 固件来出声，并封装为 VST3 插件。不�
 
 - **固件版本相关常量**：`spinSkip = {0x893}` 只适用于 14.2.1（8.0.6 是 `0x89f`），不要混用。
 - VST 和 example 的已验证配置：`jitAfterFrame = 8000`、`instrPerFrame = 44000`、`msgGap = 200`、
-  `msgGapSmall = 40`。`jitAfterFrame` 不能小于约 5000：固件在第 2800–4600 帧左右运行一个启动期"链接器"
-  （P:$19F2），通过 X 写入改写共享 RAM 里的代码，JIT 不跟踪这种写入，之前编译好的代码块会过期，结果每个音色都比
-  解释器低约 1.1 dB。`jitAfterFrame <= 1` 会在 rig 加载后切换到 JIT，恰好破坏随后的 NRPN 消息；
+  `msgGapSmall = 40`。`jitAfterFrame` 不能小于约 5000（2026-12-11 M1 实测：5000 起与解释器逐位相同，4600 及以前不同）。
+  **原因已查明（2026-12-11，round A），不是"过期代码"**：固件的启动代码（链接器 P:$19F2、代码加载 P:$1F27）是一组很长的
+  DO 循环；解释器一次调用把整个 DO 循环跑完（中间不处理中断、外设），JIT 在块之间返回、照常处理中断，所以从启动就开 JIT
+  会进入一个略有不同的状态，之后一直如此（4 个门禁音色 + init.kipr：与解释器差 −49…−86 dB）。新加的共享 RAM 代码保护
+  （下一条）在启动期间一次重编译都没有；只让这些地址范围走解释器也不行（JIT 经链接的块直接进去）。所以 JIT 继续等到
+  第 8000 帧（只多花约 1.3 s 预热）。`KERNAMP_JITAFTER=<n>`（RackEngine、`kernamp_render`）可以改它做对比，`-1` = 只用解释器；
+  `jit_vs_interp <segDir> <rig.stream> [帧数] [块] [jitAfterFrame]` 让两个引擎并排跑、每隔几帧比较内存。
+  `jitAfterFrame <= 1` 会在 rig 加载后切换到 JIT，恰好破坏随后的 NRPN 消息；
   `instrPerFrame` 低于 44000 会产生可闻失真。改这些值需要重新做音频验证。
+- **共享 RAM 里被改写的代码**（2026-12-11，round A，`JitConfig::guardBridgedCode`，`KemperCoreConfig::jitGuardBridgedCode` 默认开，
+  `KERNAMP_CODEGUARD=0/1`）：bridged 内存（$030000 起）是 P / X / Y 共用的同一块，X / Y 写入可以改写代码，而以前只有 P 写入
+  （movem / movep）会通知 JIT。现在每个含 bridged 地址的块在入口处把这些 P 字和编译时的指令比较（相当于硬件的取指），不同就在
+  执行任何东西之前退出（PC 留在块的第一个字，`JitRuntimeData::m_staleCodePc`），`DSP::execJit` 销毁它（连同链接到它的块，和 P 写入
+  一样），下一次执行重新编译。任何写入者都能抓到（JIT 块、解释器、DMA、宿主、另一个核）。**解释器也有同样的漏洞**：它的
+  opcode 缓存按地址存指令类型，通过 X 把 nop 改成 inc 后仍按 nop 执行；`DSP::memWrite` 现在对 bridged 地址的 X / Y 写入重置
+  该地址的缓存。单元测试 `bridgedCodeWrittenThroughXY`（绝对地址 X、经 r1 的 Y、经并行 X:Y 改第二个字、宿主写入）：解释器和
+  有保护的 JIT 执行新代码，没有保护的 JIT 执行旧代码；arm64（M1）和 x86-64（Linux）通过。固件上：启动链接器确实经 X 改写代码
+  （P:$1A67 `move y0,x:(r4-1)`），但改写发生在那段代码第一次执行之前，4 个门禁音色 + init.kipr 一次重编译都没有，输出开 / 关逐位
+  相同，速度相同（M1 每个音色 5 次取最好，差别 ≤ 0.3 %）。
 - **输入是两路 ADC**：固件只读 RX0，但把 TDM 的 slot 0 和 slot 1 当作同一个吉他输入的两路 ADC，slot 1 的增益
   低 24 dB（÷16），由输入包络控制的交叉淡化在信号变大时从 slot 0 切到 slot 1。`KemperCore` 的 RX 回调必须送
   slot 0 = 采样、slot 1 = 采样 / 16、其余 slot 为 0。所有 slot 送同一个值会让输入级变成随电平变化的扩展器，
@@ -165,7 +180,7 @@ Kemper Profiler 自己的 DSP 固件来出声，并封装为 VST3 插件。不�
   （没有抗混叠，块边界取样钳位、每块 DSP 帧数忽多忽少）：48 kHz 下 10 kHz 衰减 2.7 dB、其余成分只低 18 dB，23 kHz 输入 −7 dB 折回。现在 `HostRate.{h,cpp}`：
   `Resampler`（流式多相 Kaiser 窗 sinc，有理比 L/M（48000→44100 = 147/160，上限 4096 相），通带到较低 Nyquist 的 0.885（19.5 kHz），阻带从较低 Nyquist
   起，90 dB）+ `HostRateBridge`（输入 2 路：吉他 + Return；输出 3 路：L、R、Send；输出 FIFO 先放 4 个零，块内 DSP 帧数可以是 0）。48 kHz 多 113 帧
-  = 2.35 ms（88.2 / 96 kHz 2.3 ms，32 kHz 3.25 ms），**不报告给宿主**（`PLUG_LATENCY 0`，44.1 kHz 下 DSP 自身的 4.4 ms 也没报告）。不能化成小整数比的
+  = 2.35 ms（88.2 / 96 kHz 2.3 ms，32 kHz 3.25 ms）。**2026-12-11 起报告给宿主**（见下文"宿主延迟报告"；以前 `PLUG_LATENCY 0`，DSP 自身的 4.4 ms 也没报告）。不能化成小整数比的
   采样率仍走旧的线性插值。验证：`resampler_test`（不需要固件，Windows 版在 wine 下也跑过）48 / 88.2 / 96 / 32 kHz：通带 < 0.001 dB，其余成分 ≤ −104 dB，
   22.05 kHz 以上的输入 ≤ −99 dB，512 帧 / 随机 / 1 帧分块输出逐位相同、FIFO 不欠载、冲激位置 = 报告的延迟；真实引擎（winhost `SR=48000 DUMP=`，
   220 Hz 正弦 + 6505 #2）：谐波电平与 44.1 kHz 相差 ≤ 0.01 dB（旧版 0.85 dB），谐波以外 −59.6 dB（44.1 kHz −60.4 dB，旧版 −36.6 dB）。
@@ -498,6 +513,13 @@ Finish 全部走通（插件内部 Send→Return 回路）。RM 编辑器里改�
   都不变；6505 #2 + 每秒循环的吉他干声（rack_e2e 的输入）严格每 176512 帧（4.003 s）一次，同一段录音连续播放 30 s 一次也没有：由输入触发，
   推测是测试输入每秒一次的硬接缝落在块网格的特定相位上。固件为什么重新调度没查），状态栏显示 LIVE。总延迟 = 宿主输入缓冲 + 2.9 ms + 宿主输出缓冲（+ 声卡）；dsp_bench 在 32 / 64 帧缓冲下
   20 s 没有超时块。工程状态升到版本 4（多了这个参数；旧版本只读 10 个参数，后面是 VST3 的旁路标志）。没在真实宿主里听过。
+- **宿主延迟报告**（2026-12-11，round A）：插件向宿主报告延迟 = 固件的输入 → 主输出延迟（`RackEngine::kDspLatencyFrames` = 193 帧，
+  Live 模式减去 `kLiveLookahead` 64 = 129）+ 采样率转换（其他宿主采样率：DSP 延迟按 宿主采样率 / 44100 换算，再加 `HostRateBridge`
+  的 `LatencyHostFrames()`；没有桥的线性回退不另加）。算式在 `kernamp::PluginLatencyFrames`（HostRate.h）。`config.h` 的 `PLUG_LATENCY`
+  是 193；`OnActivate` 按采样率算好（宿主激活后读取，不通知），`OnIdle` 每次检查 Live 模式等变化，变了就 `SetLatency`（VST3：
+  `restartComponent(kLatencyChanged)`，在 UI 线程）。iPlug2 的旁路延迟补偿也用这个值。验证：`resampler_test` 用一个延迟 193 / 129 帧的
+  "DSP" 在 44.1 / 48 / 88.2 / 96 / 32 kHz 下测冲激位置，都在报告值 ±1 帧以内（48 kHz：323 / 253，96 kHz：641 / 502）；Linux 和 M1 通过。
+  界面测试 dump 多了一行 `latency <帧数>`，`tests/uitest/latency.txt` 切换 Live 模式检查 193 → 129 → 193。真实宿主（是否真的按它对齐轨道）没有试过。
 - **面板灯光与配色**（2026-11-19，所有者要求）：LCD 下面 4 个软旋钮改成和 GAIN 一样的 11 颗绿色 LED 环（随数值点亮，去掉了刻度线）。
   面板上所有绿色统一到一个色相（`RackPanel.cpp` 的 `kGreenHue` = 156°，`green(饱和度, 亮度)`）：以前印刷区 154–162°、DELAY / REVERB 区和
   RIG 十字几乎是灰色、LED 环是偏黄的 132°。灯光模拟 PWM 调光：LED（模块灯、旋钮环）、按键背光、LCD 背光各一组，亮度随一个慢拍频加少量抖动
@@ -654,10 +676,11 @@ Finish 全部走通（插件内部 Send→Return 回路）。RM 编辑器里改�
 2. **输入是两路 ADC**（slot 1 = slot 0 / 16），见"关键约定"。以前"输入 −6 dBFS 时塌陷"（A 线）和"箱体 / 金属音色
    电平异常"有一部分来自错误的输入喂法。扫描 slot 1 增益：只有 ÷16 时干声输出与输入严格线性（−40 到 0 dBFS 都是
    −18.9 dB）。
-3. **JIT 比解释器低 1.1 dB**：原因是启动期链接器改写共享 RAM 里的代码，JIT 的代码缓存过期。在第 6000 帧左右清空
+3. **JIT 比解释器低 1.1 dB**：当时认为原因是启动期链接器改写共享 RAM 里的代码、JIT 的代码缓存过期。在第 6000 帧左右清空
    一次已编译代码，或者从第 3000 帧以后才启用 JIT，结果都与解释器一致；在 rig 加载完成后才清空就太晚了，因为加载过程
-   已经用过期代码算出了状态。现在的处理办法是 `jitAfterFrame = 8000`。引擎层面的正式修复（X/Y 写到已编译代码的
-   bridged 地址时让对应块失效）还没做。
+   已经用过期代码算出了状态。现在的处理办法是 `jitAfterFrame = 8000`。**2026-12-11 更正**：引擎层面的修复（X/Y 写到已编译
+   代码时让对应块失效，`guardBridgedCode`）做了，但启动期间一次都没触发；差别来自解释器把长 DO 循环一次跑完、JIT 中途处理中断，
+   见"关键约定"里 `jitAfterFrame` 那一条。
 4. 测试工具（KemperCore）的 RX 回调以前会读到调用方缓冲区之外（解释器一次调用会跑完整个 DO 循环，启动链接器那个
    循环跑约 1800 帧），现已加边界检查。
 5. 最终电平（正确的两路 ADC 输入，Guitar DI −12 dB）：Crunch 箱体关 / 开 −32.5 / −32.4 dBFS，Pea V 6505 #2
@@ -666,8 +689,9 @@ Finish 全部走通（插件内部 Send→Return 回路）。RM 编辑器里改�
    变化不大。300 Hz 正弦经 6505 #2 有明显的奇次谐波（H3 −15、H5 −20、H7 −14 dB），输入从 −30 到 0 dBFS 时输出
    电平几乎不变，说明功放级在正常失真。**还没有和真机做 A/B 对比**，音色（尤其是否偏暗）需要试听判断。
 7. 遗留问题：
-   - Pea V 6505 #2 在 JIT 下加载时仍和解释器有约 −43 dB 的残差（电平相同）。rig 加载完成后再启用 JIT 就逐位相同，
-     说明 JIT 在这个 rig 的加载处理里还有别的分歧，`jitAfterFrame = 8000` 只解决了启动链接器那一处。
+   - （2026-12-11 已不存在）Pea V 6505 #2 在 JIT 下加载时仍和解释器有约 −43 dB 的残差（电平相同）。M1、14.2.2、`dsp_bench` 10 s：
+     `jitAfterFrame = 8000`（rig 加载在 JIT 下）与只用解释器**逐位相同**，Value Crunch #1、Sold S+L+O crunch、High Watt crunchy、
+     init.kipr 也一样；14.2.1 的 crunch 流（init.kipr，MK1）经 `kernamp_render` 8 个 slot 都相同。残差在之后的引擎修复里已经消失。
    - （2026-11-19 已解决：开关是 1538 `[EnableParam]`，见上文"箱体开关是 1538"。以下为当时的记录）箱体开关：VST 的 `kCabinet` 用的是 NRPN 1536，但它其实是 `Stack/Cabinet/Type`（0–3），开关是 1537
      `Stack/Cabinet/Enabled`。现在这两个参数追加到 rig 流后面都不改变输出（主音量 16256 有效），真机上可能由 ARM
      侧换箱体数据实现，还没查。
