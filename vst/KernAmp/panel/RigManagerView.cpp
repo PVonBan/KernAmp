@@ -78,6 +78,7 @@ IRECT RigManagerView::listRect() const {
 IRECT RigManagerView::treeRect() const { return IRECT(mRECT.L, mRECT.T + kHeadH, mRECT.L + kTreeW, mRECT.B - kAddH); }
 IRECT RigManagerView::addRect() const { return IRECT(mRECT.L + 8, mRECT.B - kAddH + 3, mRECT.L + kTreeW / 2 - 3, mRECT.B - 4); }
 IRECT RigManagerView::addIrRect() const { return IRECT(mRECT.L + kTreeW / 2 + 3, mRECT.B - kAddH + 3, mRECT.L + kTreeW - 8, mRECT.B - 4); }
+IRECT RigManagerView::auditionRect() const { const IRECT cb = clearIrRect(); return IRECT(cb.R + 8, cb.T, cb.R + 8 + 104, cb.B); }
 IRECT RigManagerView::clearIrRect() const { return IRECT(mRECT.L + kTreeW + kPad, mRECT.T + kHeadH + 4, mRECT.L + kTreeW + kPad + 150, mRECT.T + kHeadH + kChipH - 4); }
 int RigManagerView::treeRows() const { return std::max(1, (int)(treeRect().H() / kTreeRowH)); }
 
@@ -179,12 +180,51 @@ void RigManagerView::refreshIr() {
 void RigManagerView::loadIrRow(int row) {
   if (row < 0 || row >= (int)m_irRows.size() || !m_host.loadIr) return;
   m_sel = row;
+  m_auditionRow = -1;   // choosing an IR ends an audition (KernAmp::SetIr keeps the chosen one)
   const std::string err = m_host.loadIr(m_irRows[(size_t)row]);
   m_note = err.empty() ? "cabinet: " + baseName(m_irRows[(size_t)row]) + " (Kemper cabinet off)" : "not loaded: " + err;
   SetDirty(false);
 }
 
+// Audition (Round D): the IR plays as the cabinet; Enter or a click on the row keeps it, Space / Esc / the button stop.
+void RigManagerView::auditionIrRow(int row) {
+  if (row < 0 || row >= (int)m_irRows.size() || !m_host.auditionIr) return;
+  m_sel = row;
+  if (isAuditioning() && m_auditionRow == row) {   // the same row again: stop
+    if (m_host.stopAudition) m_host.stopAudition();
+    m_auditionRow = -1;
+    m_note = "audition stopped";
+    SetDirty(false);
+    return;
+  }
+  const std::string err = m_host.auditionIr(m_irRows[(size_t)row]);
+  if (err.empty()) {
+    m_auditionRow = row;
+    m_note = "auditioning " + baseName(m_irRows[(size_t)row]) + " -- Enter keeps it, Space or Esc stops";
+  } else {
+    m_note = "not loaded: " + err;
+  }
+  SetDirty(false);
+}
+
+void RigManagerView::showIrMenu(int row, float x, float y) {
+  if (row < 0 || row >= (int)m_irRows.size()) return;
+  m_menuRow = row;
+  m_menu.Clear();
+  const bool on = isAuditioning() && m_auditionRow == row;
+  m_menu.AddItem(new IPopupMenu::Item(on ? "Stop audition" : "Audition (play it, keep the cabinet as it was)", IPopupMenu::Item::kNoFlags, 101));
+  m_menu.AddItem(new IPopupMenu::Item("Use as cabinet", IPopupMenu::Item::kNoFlags, 102));
+  m_menu.SetFunction([this](IPopupMenu* menu) {
+    const IPopupMenu::Item* it = menu->GetChosenItem();
+    if (!it) return;
+    if (it->GetTag() == 101) auditionIrRow(m_menuRow);
+    else if (it->GetTag() == 102) loadIrRow(m_menuRow);
+  });
+  GetUI()->CreatePopupMenu(*this, m_menu, x, y);
+}
+
 void RigManagerView::clearIr() {
+  m_auditionRow = -1;
   if (m_host.loadIr) m_host.loadIr("");
   m_note = "Kemper cabinet";
   SetDirty(false);
@@ -348,10 +388,16 @@ void RigManagerView::Draw(IGraphics& g) {
     const IRECT cb = clearIrRect();
     g.FillRoundRect(active.empty() ? kAccent : IColor(255, 40, 43, 49), cb, 11.f);
     g.DrawText(active.empty() ? IText(12.f, IColor(255, 20, 20, 20), "Roboto-Regular", EAlign::Center, EVAlign::Middle) : centre, "Kemper Cabinet", cb);
+    const IRECT ab = auditionRect();
+    const bool aud = isAuditioning();
+    g.FillRoundRect(aud ? IColor(255, 255, 165, 0) : IColor(255, 40, 43, 49), ab, 11.f);
+    g.DrawText(aud ? IText(12.f, IColor(255, 20, 20, 20), "Roboto-Regular", EAlign::Center, EVAlign::Middle) : centre,
+               aud ? "Stop audition" : "Audition", ab);
     g.DrawText(IText(12.f, kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle),
-               active.empty() ? "Click an impulse response to use it as the cabinet"
-                              : ("Cabinet: " + baseName(active)).c_str(),
-               IRECT(cb.R + 12, cb.T, mRECT.R - kPad, cb.B));
+               aud ? "Auditioning: Enter keeps it, Space / Esc stops, arrows try the next one"
+               : active.empty() ? "Click an IR to use it as the cabinet; right-click or Space to audition"
+                                : ("Cabinet: " + baseName(active)).c_str(),
+               IRECT(ab.R + 12, cb.T, mRECT.R - kPad, cb.B));
   } else if (const auto* l = fw.listEntries("FilterList"))
     for (const auto& e : *l) {
       if (!RackEngine::FilterSupported(e.first)) continue;
@@ -593,6 +639,12 @@ void RigManagerView::OnMouseDown(float x, float y, const IMouseMod& mod) {
     return;
   }
   if (m_irMode && clearIrRect().Contains(x, y)) { clearIr(); return; }
+  if (m_irMode && auditionRect().Contains(x, y)) {   // the button: stop, or audition the selected row
+    if (isAuditioning()) { if (m_host.stopAudition) m_host.stopAudition(); m_auditionRow = -1; m_note = "audition stopped"; SetDirty(false); }
+    else if (m_sel >= 0) auditionIrRow(m_sel);
+    else { m_note = "select an impulse response first"; SetDirty(false); }
+    return;
+  }
   for (const auto& h : m_hits)
     if (h.r.Contains(x, y)) {
       if (h.kind == 1 && mod.R) { showColumnMenu(x, y); return; }   // right-click on a header: which columns to show
@@ -608,7 +660,8 @@ void RigManagerView::OnMouseDown(float x, float y, const IMouseMod& mod) {
   const IRECT lr = listRect();
   if (m_irMode && lr.Contains(x, y)) {   // impulse responses: a click loads on release, a drag goes to the CABINET tile
     const int row = m_scroll + (int)((y - lr.T) / kRowH);
-    if (row < 0 || row >= (int)m_irRows.size() || mod.R) return;
+    if (row < 0 || row >= (int)m_irRows.size()) return;
+    if (mod.R) { m_sel = m_anchor = row; showIrMenu(row, x, y); SetDirty(false); return; }
     m_sel = m_anchor = row;
     m_pressRow = row;
     m_pressX = x; m_pressY = y;
@@ -907,11 +960,27 @@ void RigManagerView::OnMouseWheel(float x, float y, const IMouseMod& mod, float 
 
 bool RigManagerView::OnKeyDown(float x, float y, const IKeyPress& key) {
   if (IsHidden()) return false;
-  if (key.VK == kVK_ESCAPE) { Hide(true); if (m_onClose) m_onClose(); return true; }
+  if (key.VK == kVK_ESCAPE) {
+    if (m_irMode && isAuditioning()) {   // the first Esc ends the audition, the next one closes the view
+      if (m_host.stopAudition) m_host.stopAudition();
+      m_auditionRow = -1;
+      m_note = "audition stopped";
+      SetDirty(false);
+      return true;
+    }
+    if (m_host.stopAudition) m_host.stopAudition();
+    Hide(true);
+    if (m_onClose) m_onClose();
+    return true;
+  }
   if (m_editing) return true;   // modal
   if (m_irMode) {
-    if (key.VK == kVK_DOWN && !m_irRows.empty()) { loadIrRow(std::min((int)m_irRows.size() - 1, m_sel + 1)); ensureVisible(m_sel); return true; }
-    if (key.VK == kVK_UP && !m_irRows.empty()) { loadIrRow(std::max(0, m_sel - 1)); ensureVisible(m_sel); return true; }
+    const bool aud = isAuditioning();
+    if (key.VK == kVK_SPACE) { if (m_sel >= 0) auditionIrRow(m_sel); return true; }
+    if (key.VK == kVK_RETURN) { if (m_sel >= 0) loadIrRow(m_sel); return true; }   // keeps the audition (or loads the row)
+    // while auditioning the arrows try the next IR without choosing it; otherwise they choose, as before
+    if (key.VK == kVK_DOWN && !m_irRows.empty()) { const int r = std::min((int)m_irRows.size() - 1, m_sel + 1); if (aud && r != m_sel) auditionIrRow(r); else if (!aud) loadIrRow(r); ensureVisible(m_sel); return true; }
+    if (key.VK == kVK_UP && !m_irRows.empty()) { const int r = std::max(0, m_sel - 1); if (aud && r != m_sel) auditionIrRow(r); else if (!aud) loadIrRow(r); ensureVisible(m_sel); return true; }
     return false;
   }
   if (key.VK == kVK_DELETE && m_sel >= 0) { trash(targetsFor(m_sel)); return true; }

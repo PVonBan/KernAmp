@@ -14,10 +14,13 @@ const char* const kRoman[4] = {"I", "II", "III", "IIII"};
 constexpr float kGap = 4.f;
 }  // namespace
 
-EffectButtonsView::EffectButtonsView(const IRECT& bounds, RackEngine& engine, std::function<void()> changed)
-    : IControl(bounds), m_engine(engine), m_changed(std::move(changed)) {
-  SetTooltip("Effect buttons I-IIII (CC 75-78). Right-click / Alt-click: assign (LCD: soft knobs pick targets, "
-             "soft buttons Thru / Toggle, module keys add / remove a module, EXIT closes)");
+EffectButtonsView::EffectButtonsView(const IRECT& bounds, RackEngine& engine, std::function<void()> changed,
+                                     std::function<void(int, float, float)> menu)
+    : IControl(bounds), m_engine(engine), m_changed(std::move(changed)), m_menu(std::move(menu)) {
+  SetTooltip(m_menu ? "Effect buttons I-IIII (CC 75-78). Click: menu (press, targets, Thru / Toggle). Shift-click: press the key "
+                      "(held while held). Right-click / Alt-click: assignment page on the LCD"
+                    : "Effect buttons I-IIII (CC 75-78). Right-click / Alt-click: assign (LCD: soft knobs pick targets, "
+                      "soft buttons Thru / Toggle, module keys add / remove a module, EXIT closes)");
 }
 
 IRECT EffectButtonsView::keyRect(int i) const {
@@ -69,6 +72,9 @@ void EffectButtonsView::OnMouseDown(float x, float y, const IMouseMod& mod) {
   if (i < 0) return;
   if (mod.R || mod.A || mod.C) {   // assignment page
     m_engine.OpenEffectButtonPage(i);
+  } else if (m_menu && !mod.S) {   // a plain click: the key's menu
+    m_menu(i, x, y);
+    return;
   } else {
     m_down = i;
     m_engine.EffectButton(i, true);

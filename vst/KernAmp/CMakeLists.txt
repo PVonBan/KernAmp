@@ -103,6 +103,11 @@ iplug_add_plugin(${PROJECT_NAME}
     panel/RigManagerView.cpp
     panel/DspInfoView.cpp
     panel/EffectButtonsView.cpp
+    panel/ClickMenus.cpp
+    panel/ClickMenus.h
+    panel/MorphView.cpp
+    panel/MorphView.h
+    panel/StatusBarView.h
     panel/RackPanel.h
     KernAmp.h
     KernAmpConfig.cpp
@@ -206,7 +211,7 @@ add_executable(kipr_compose_test tests/kipr_compose_test.cpp)
 target_link_libraries(kipr_compose_test PRIVATE kernamp_panel)
 target_include_directories(kipr_compose_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(kipr_compose_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-add_executable(rack_e2e tests/rack_e2e.cpp panel/RackEngine.cpp)
+add_executable(rack_e2e tests/rack_e2e.cpp panel/RackEngine.cpp panel/ClickMenus.cpp)
 target_link_libraries(rack_e2e PRIVATE kernamp_panel kempercore_z)
 target_include_directories(rack_e2e PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(rack_e2e PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
@@ -244,7 +249,7 @@ target_link_libraries(rm_server PRIVATE kernamp_net)
 set_target_properties(rm_server PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 # rack_ui_test: the approved interface changes of 2026-12-11 without firmware or iPlug2 (UNDO history, A/B compare,
 # drag targets, the rig listing behind the library search)
-add_executable(rack_ui_test tests/rack_ui_test.cpp panel/RackEngine.cpp)
+add_executable(rack_ui_test tests/rack_ui_test.cpp panel/RackEngine.cpp panel/ClickMenus.cpp)
 target_link_libraries(rack_ui_test PRIVATE kernamp_panel kempercore_z)
 target_include_directories(rack_ui_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(rack_ui_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

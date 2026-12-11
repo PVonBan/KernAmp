@@ -158,6 +158,7 @@ void RackPanel::Draw(IGraphics& g) {
   for (int b = 0; b < (int)RackButton::Count; ++b) mLight[(size_t)b] = mHost->ButtonLight((RackButton)b);
   for (int b = 0; b < (int)RackButton::Count; ++b) DrawButton(g, b);
   for (int k = 0; k < (int)RackKnob::Count; ++k) DrawKnob(g, k);
+  DrawTip(g);
 }
 
 void RackPanel::DrawArcText(IGraphics& g, const char* text, float cx, float cy, float r, float size) {
@@ -784,6 +785,13 @@ bool RackPanel::IsDirty() {
   }   // long LCD text is moving (LcdRaster only re-uploads when it moved)
   for (int b = 0; b < (int)RackButton::Count; ++b)
     if (mHost->ButtonLight((RackButton)b) != mLight[(size_t)b]) { SetDirty(false); break; }
+  if (mHoverTracking && mTipText.empty() && !mHoverTip.empty() &&
+      std::chrono::steady_clock::now() - mHoverSince >= std::chrono::milliseconds(kTipDelayMs)) {
+    mTipText = mHoverTip;
+    mTipX = mHoverX;
+    mTipY = mHoverY;
+    SetDirty(false);
+  }
   return IControl::IsDirty();
 }
 
@@ -850,6 +858,7 @@ int RackPanel::ModeAt(float x, float y) const {
 }
 
 void RackPanel::OnMouseDown(float x, float y, const IMouseMod& mod) {
+  HideTip();
   mDragKnob = KnobAt(x, y);
   if (mDragKnob >= 0 && mod.R) {   // right-click on a knob: its menu (reset ...), no turning
     const int k = mDragKnob;
@@ -893,6 +902,10 @@ void RackPanel::OnMouseDown(float x, float y, const IMouseMod& mod) {
   if (b == (int)RackButton::Tap && mod.R) { mHost->MenuRequested(RackMenu::Tap, 0, x, y); return; }
   if (b == (int)RackButton::Store && mod.R) { mHost->MenuRequested(RackMenu::Store, 0, x, y); return; }
   if ((b == (int)RackButton::Undo || b == (int)RackButton::Redo) && mod.R) { mHost->MenuRequested(RackMenu::Undo, 0, x, y); return; }
+  if (mod.R && (b == (int)RackButton::Input || b == (int)RackButton::Output || b == (int)RackButton::System || b == (int)RackButton::Quick)) {
+    mHost->MenuRequested(RackMenu::Pages, b, x, y);
+    return;
+  }
   if (b >= 0) {
     mPressedButton = b;
     mHost->ButtonPressed((RackButton)b);
@@ -945,12 +958,179 @@ void RackPanel::OnMouseUp(float x, float y, const IMouseMod& mod) {
 }
 
 void RackPanel::OnMouseWheel(float x, float y, const IMouseMod& mod, float d) {
+  HideTip();
   const int k = KnobAt(x, y);
   if (k < 0) return;
   mKnobAngle[(size_t)k] = std::fmod(mKnobAngle[(size_t)k] + (d > 0 ? 15.f : -15.f) + 3600.f, 360.f);
   if (kKnobs[k].detent) mHost->KnobMoved((RackKnob)k, d > 0 ? 1 : -1);
   else mHost->KnobMoved((RackKnob)k, d * (mod.S ? 0.002 : 0.02));
   SetDirty(false);
+}
+
+
+// ---- hover tooltips (Round D, 2026-12-11, owner) -------------------------------------------------------------------
+
+namespace {
+const char* const kButtonTips[(int)RackButton::Count] = {
+    "INPUT: noise gate and input settings. Click: its pages. Right-click: pick a page / reset the module.",
+    "STOMP A: click for its menu (effect type, on / off, edit). The key lights when it is on.",
+    "STOMP B: click for its menu (effect type, on / off, edit).",
+    "STOMP C: click for its menu (effect type, on / off, edit).",
+    "STOMP D: click for its menu (effect type, on / off, edit).",
+    "STOMPS: switch the whole stomp section (A-D) on or off.",
+    "AMPLIFIER: click for its menu (on / off, edit, pick an amp from the library).",
+    "EQ: click for its menu (on / off, edit).",
+    "CABINET: click for its menu (on / off, edit, pick a cabinet from the library).",
+    "STACK: switch the whole stack (amp, EQ, cabinet) on or off.",
+    "X: click for its menu (effect type, on / off, edit).",
+    "MOD: click for its menu (modulation effect type, on / off, edit).",
+    "DELAY: click for its menu (delay type, on / off, edit).",
+    "REVERB: click for its menu (reverb type, on / off, edit).",
+    "EFFECTS: switch the whole effects section (X, MOD, DELAY, REVERB) on or off.",
+    "OUTPUT: output settings. Click: its pages. Right-click: pick a page.",
+    "Soft key 1: the button above the first LCD tab. Rig page: filter. Click lists every choice.",
+    "Soft key 2: the button above the second LCD tab. Rig page: sort. Click lists every choice.",
+    "Soft key 3: the button above the third LCD tab.",
+    "Soft key 4: the button above the fourth LCD tab.",
+    "SYSTEM: device settings pages. Right-click: pick a page.",
+    "RIG: back to the rig page.",
+    "QUICK: the quick-access page. Right-click: pick a page.",
+    "STORE: save the rig. Right-click: replace the file / store as new / snapshot / compare with the stored rig.",
+    "UNDO: undo the last panel change. Right-click: undo history, redo, undo every change, compare.",
+    "REDO: redo the change that was undone. Right-click: same menu as UNDO.",
+    "EXIT: close the open page or dialog.",
+    "ON/OFF: switch the open module on or off.",
+    "LOCK: keep the open module's settings when the rig changes.",
+    "COPY: copy the open module (or the whole rig on the rig page).",
+    "PASTE: paste what was copied into the open module (one undo step).",
+    "PAGE left: previous page of the open module.",
+    "PAGE right: next page of the open module.",
+    "TAP: tap the tempo. Hold: Beat Scanner. Right-click: tempo, host sync, looper.",
+    "RIG up: five rigs back (PERFORM mode: next performance).",
+    "RIG down: five rigs on (PERFORM mode: previous performance).",
+    "RIG left: previous rig (PERFORM mode: previous slot).",
+    "RIG right: next rig (PERFORM mode: next slot).",
+};
+const char* const kKnobTips[(int)RackKnob::Count] = {
+    "NOISE GATE: turn to set. Double-click: back to the rig's value. Right-click: reset / enter a value.",
+    "MASTER VOLUME: turn to set. Double-click: back to the rig's value. Right-click: reset / enter a value.",
+    "TYPE: turn to step through effect types of the open slot. Click: list of types.",
+    "BROWSE: turn to step through rigs. Click: rig list (performances in PERFORM mode).",
+    "GAIN: turn to set the amp gain (a host parameter). Double-click: back to the rig's value. Right-click: enter a value.",
+    "VOLUME: output volume (a host parameter). Double-click: back to the rig's value. Right-click: enter a value.",
+    "DELAY FEEDBACK: turn to set. Double-click: reset. Right-click: reset / enter a value.",
+    "DELAY MIX: turn to set. Double-click: reset. Right-click: reset / enter a value.",
+    "REVERB TIME: turn to set. Double-click: reset. Right-click: reset / enter a value.",
+    "REVERB MIX: turn to set. Double-click: reset. Right-click: reset / enter a value.",
+    "Soft knob 1: the first parameter on the LCD page. Drag up / down. Shift: fine. Right-click: reset / enter a value.",
+    "Soft knob 2: the second parameter on the LCD page. Drag up / down. Shift: fine. Right-click: reset / enter a value.",
+    "Soft knob 3: the third parameter on the LCD page. Drag up / down. Shift: fine. Right-click: reset / enter a value.",
+    "Soft knob 4: the fourth parameter on the LCD page. Drag up / down. Shift: fine. Right-click: reset / enter a value.",
+};
+const char* const kModeTips[5] = {
+    "MODE: OFF.", "MODE: TUNER.", "MODE: BROWSER (the rig page).", "MODE: PERFORM (performances of five rigs).",
+    "MODE: PROFILER (Classic Profiling through Send / Return)."};
+const char* const kChainTips[9] = {
+    "Stomp A in the signal chain. Click: menu. Drag onto another box to move the effect.",
+    "Stomp B in the signal chain. Click: menu. Drag onto another box to move the effect.",
+    "Stomp C in the signal chain. Click: menu. Drag onto another box to move the effect.",
+    "Stomp D in the signal chain. Click: menu. Drag onto another box to move the effect.",
+    "The amplifier / stack in the signal chain. Click: menu.",
+    "X in the signal chain. Click: menu. Drag onto another box to move the effect.",
+    "MOD in the signal chain. Click: menu. Drag onto another box to move the effect.",
+    "DELAY in the signal chain. Click: menu. Drag onto another box to move the effect (delay types only).",
+    "REVERB in the signal chain. Click: menu. Drag onto another box to move the effect (reverb types only).",
+};
+}  // namespace
+
+std::string RackPanel::TooltipAt(float x, float y) const {
+  const int k = KnobAt(x, y);
+  if (k >= 0) return kKnobTips[k];
+  const int c = ChainAt(x, y);
+  if (c >= 0) return kChainTips[c];
+  const LcdState& L = mHost->Panel().lcd;
+  if (mHost->Mode() == 2 && L.home && !L.dialog && !L.noFirmware && !L.profiling && mHost->Panel().rigLoaded) {
+    const float kk = kLcdW / 416.f;
+    if (x >= X(kLcdX + 3 * kk) && x <= X(kLcdX + 298 * kk) && y >= Y(kLcdY + 33 * kk) && y <= Y(kLcdY + 64 * kk))
+      return "The rig's name. Click: list of rigs in this folder.";
+  }
+  const int b = ButtonAt(x, y);
+  if (b >= 0) return kButtonTips[b];
+  const int m = ModeAt(x, y);
+  if (m == 100) return "MODE knob: click to pick OFF / TUNER / BROWSER / PERFORM / PROFILER.";
+  if (m >= 0 && m < 5) return kModeTips[m];
+  return std::string();
+}
+
+void RackPanel::OnMouseOver(float x, float y, const IMouseMod&) {
+  const std::string tip = TooltipAt(x, y);
+  const bool moved = std::fabs(x - mHoverX) + std::fabs(y - mHoverY) > 3.f;
+  mHoverX = x;
+  mHoverY = y;
+  mHoverTracking = true;
+  if (tip != mHoverTip) {   // another hot spot: restart the delay, drop the bubble
+    mHoverTip = tip;
+    mHoverSince = std::chrono::steady_clock::now();
+    if (!mTipText.empty()) { mTipText.clear(); SetDirty(false); }
+  } else if (moved && !mTipText.empty() && tip.empty()) {
+    mTipText.clear();
+    SetDirty(false);
+  }
+}
+
+void RackPanel::OnMouseOut() {
+  mHoverTracking = false;
+  mHoverTip.clear();
+  HideTip();
+}
+
+void RackPanel::HideTip() {
+  mHoverSince = std::chrono::steady_clock::now();
+  if (!mTipText.empty()) { mTipText.clear(); SetDirty(false); }
+}
+
+void RackPanel::ForceTooltip(float x, float y) {
+  mHoverX = x;
+  mHoverY = y;
+  mHoverTracking = true;
+  mHoverTip = TooltipAt(x, y);
+  mTipText = mHoverTip;
+  mTipX = x;
+  mTipY = y;
+  SetDirty(false);
+}
+
+void RackPanel::DrawTip(IGraphics& g) {
+  if (mTipText.empty()) return;
+  const IText font(13.f, COLOR_WHITE, "Roboto-Regular", EAlign::Near, EVAlign::Top);
+  // wrap at about 46 characters
+  std::vector<std::string> lines;
+  std::string cur;
+  size_t i = 0;
+  while (i < mTipText.size()) {
+    size_t e = mTipText.find(' ', i);
+    if (e == std::string::npos) e = mTipText.size();
+    const std::string word = mTipText.substr(i, e - i);
+    if (!cur.empty() && cur.size() + 1 + word.size() > 46) { lines.push_back(cur); cur.clear(); }
+    cur += (cur.empty() ? "" : " ") + word;
+    i = e + 1;
+  }
+  if (!cur.empty()) lines.push_back(cur);
+  float w = 0;
+  for (const auto& l : lines) {
+    IRECT r;
+    g.MeasureText(font, l.c_str(), r);
+    w = std::max(w, r.W());
+  }
+  const float lh = 17.f, pad = 6.f, h = lines.size() * lh + 2 * pad;
+  float l = mTipX + 14.f, t = mTipY + 20.f;
+  if (l + w + 2 * pad > mRECT.R) l = std::max(mRECT.L, mRECT.R - w - 2 * pad);
+  if (t + h > mRECT.B) t = std::max(mRECT.T, mTipY - h - 8.f);
+  const IRECT box(l, t, l + w + 2 * pad, t + h);
+  g.FillRoundRect(IColor(240, 24, 26, 30), box, 4.f);
+  g.DrawRoundRect(IColor(255, 110, 116, 128), box, 4.f, nullptr, 1.f);
+  for (size_t n = 0; n < lines.size(); ++n)
+    g.DrawText(font, lines[n].c_str(), IRECT(l + pad, t + pad + n * lh, l + w + pad + 4.f, t + pad + (n + 1) * lh));
 }
 
 }  // namespace kernamp

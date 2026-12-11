@@ -13,6 +13,7 @@
 
 #include <array>
 #include <chrono>
+#include <string>
 #include <vector>
 
 namespace kernamp {
@@ -27,6 +28,15 @@ class RackPanel : public iplug::igraphics::IControl {
   void OnMouseDrag(float x, float y, float dX, float dY, const iplug::igraphics::IMouseMod& mod) override;
   void OnMouseUp(float x, float y, const iplug::igraphics::IMouseMod& mod) override;
   void OnMouseWheel(float x, float y, const iplug::igraphics::IMouseMod& mod, float d) override;
+  // Hover tooltips (Round D, 2026-12-11). The panel is one control with many hot spots, so it draws its own bubble:
+  // after the pointer rests for kTipDelayMs over a key, knob, mode label, LCD chain box or the rig name, a small text.
+  // TooltipAt is the text for a point ("" over nothing); the others are for the UI test driver.
+  void OnMouseOver(float x, float y, const iplug::igraphics::IMouseMod& mod) override;
+  void OnMouseOut() override;
+  std::string TooltipAt(float x, float y) const;
+  void ForceTooltip(float x, float y);            // test driver: the hover has lasted long enough
+  const std::string& TooltipShown() const { return mTipText; }   // "" while no bubble is up
+  static constexpr int kTipDelayMs = 600;
   bool IsDirty() override;   // also when a key backlight changed (TAP flashes on the beat)
   void OnTextEntryCompletion(const char* str, int valIdx) override;
   // right-click > Enter value...: a text entry over knob `k`, starting with `initial` (RackHost::KnobTextEntered gets the text)
@@ -68,6 +78,15 @@ class RackPanel : public iplug::igraphics::IControl {
   int mChainDown = -1, mChainOver = -1;
   bool mChainDragged = false;
   int mTextKnob = -1;   // the knob of the open text entry
+  // hover tooltip state
+  float mHoverX = 0, mHoverY = 0;
+  std::string mHoverTip;                 // what the point under the pointer would say
+  std::chrono::steady_clock::time_point mHoverSince{};
+  bool mHoverTracking = false;
+  std::string mTipText;                  // the bubble that is up ("" none)
+  float mTipX = 0, mTipY = 0;
+  void HideTip();
+  void DrawTip(iplug::igraphics::IGraphics& g);
   bool mKnobDragged = false;
   std::chrono::steady_clock::time_point mLastKnobDownAt{};
 };

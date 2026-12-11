@@ -384,6 +384,60 @@ void PanelModel::PressOnOff() {
   if (n >= 0) SetValue(n, Value(n) ? 0 : 1);
 }
 
+std::vector<std::string> PanelModel::PageLabels(Module m) {
+  std::vector<std::string> out;
+  if (!m_fw) return out;
+  const Module save = m_open;
+  m_open = m;
+  std::vector<const ViewItem*> knobs, buttons;
+  int pages = 1;
+  CollectPage(knobs, buttons, pages);
+  const int slot = StompSlot(m);
+  auto label = [&](const ViewItem* it) {
+    if (!it->text.empty()) return it->text;
+    const std::string path = SlotPath(it->param, slot);
+    return path.substr(path.rfind('/') + 1);
+  };
+  for (int p = 0; p < pages; ++p) {
+    std::string s;
+    auto add = [&](const std::vector<const ViewItem*>& v) {
+      for (size_t k = 0; k < 4; ++k) {
+        const size_t i = (size_t)p * 4 + k;
+        if (i < v.size()) s += (s.empty() ? "" : ", ") + label(v[i]);
+      }
+    };
+    add(knobs);
+    if (s.empty()) add(buttons);
+    out.push_back(s.empty() ? "(empty)" : s);
+  }
+  m_open = save;
+  return out;
+}
+
+void PanelModel::GoToPage(Module m, int p) {
+  m_open = m;
+  m_page = 0;
+  std::vector<const ViewItem*> k, b;
+  int pages = 1;
+  CollectPage(k, b, pages);
+  m_page = std::max(0, std::min(pages - 1, p));
+  Rebuild();
+}
+
+bool PanelModel::ResetModuleToRig(Module m) {
+  std::vector<std::pair<int, int>> w;
+  for (int n : ModuleUnit(m)) {
+    auto e = m_edited.find(n);
+    if (e == m_edited.end()) continue;
+    auto l = m_loaded.find(n);
+    if (l == m_loaded.end() || l->second == e->second) continue;
+    w.emplace_back(n, l->second);
+  }
+  if (w.empty()) return false;
+  ApplyValues(w, true);   // one undo step
+  return true;
+}
+
 void PanelModel::PressPage(int dir) {
   std::vector<const ViewItem*> k, b;
   int pages = 1;
