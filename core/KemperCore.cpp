@@ -621,11 +621,12 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
             `brclr #13,x:<<$ffffb3,*` (wait for the transmit frame sync), the PC of ~24 of ~78 passes per frame (13 of 65 once
             idle timers stopped asking for updates): one pass per peripheral event while the DSP waits. Each pass went through
             the trampoline into a one-instruction block. The pass below does what that block does, in its order (JitBlock::emit,
-            jitops_jmp.cpp, Jitmem::readPeriph): the trampoline's interrupt function (only when it is the peripherals', i.e. no
-            interrupt waits: otherwise the real block runs), the spin's skip to the next slot (the same function the block
+            jitops_jmp.cpp, Jitmem::readPeriph): the trampoline's interrupt function, the spin's skip to the next slot (the same function the block
             calls), the peripherals if due before the status read (execPeripheralsWithinBlock), the TFS bit of SAISR (the block
             reads the register through its pointer, without the read side effect), the branch, then the block's counts (one
-            instruction, its cycles; measured on the first real pass). Only for that exact instruction word at that address
+            instruction, its cycles; measured on the first real pass). The interrupt function itself runs as in exec(): a fast
+            interrupt runs and returns to the spin (the block follows as usual); a long one moves the PC, and its block runs
+            through the JIT. Only for that exact instruction word at that address
             (checked per call), and only while the JIT's own spin skip is on. KERNAMP_NATIVESPIN=0 turns it off (A/B). */
         static const bool nativeEnv = [] { const char* e = std::getenv("KERNAMP_NATIVESPIN"); return !(e && *e == '0'); }();
         const bool nativeSpin = nativeEnv && hasSpin && dsp56k::g_esaiFrameSyncSpinloopOpt &&
@@ -641,9 +642,11 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
                 const TWord step = (rem < untilPeriph) ? rem : (TWord)untilPeriph;
                 if (step > 0) { dsp.fastForward(step, step); d.spinSkips++; }
             }
-            if (nativeSpin && pc == spinA && dsp.getInterruptFunc() == periphFunc) {
-                if (d.spinCycles >= 0) {
-                    periphFunc(&dsp);                                     // the trampoline's interrupt function
+            if (nativeSpin && pc == spinA) {
+                dsp.execInterruptFunc();                                  // the trampoline's part: peripherals, or a pending interrupt
+                if (dsp.getPC().toWord() != spinA) {
+                    dsp.execJitBlock();                                   // a long interrupt moved the PC: its own block
+                } else if (d.spinCycles >= 0) {
                     dsp56k::dspSkipToEsaiTransmitFrameSync(&dsp);         // the block: the spin's skip
                     if (periph->getTargetClock() <= dsp.getInstructionCounter() && dsp.getInterruptFunc() == periphFunc)
                         periphFunc(&dsp);                                 // peripherals due before the status read
@@ -651,9 +654,9 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
                     dsp.setPC(tfs ? spinA + 2 : spinA);
                     dsp.fastForward(1, (TWord)d.spinCycles);              // the block's counts
                     ++d.nativeSpinPasses;
-                } else {   // the first such pass runs the block and measures its cycles (its skip adds the same to both counts)
+                } else {   // the first time, the block runs and its cycles are measured (its skip adds the same to both counts)
                     const uint64_t i0 = dsp.getInstructionCounter(), c0 = dsp.getCycles();
-                    dsp.exec();
+                    dsp.execJitBlock();
                     const uint64_t di = dsp.getInstructionCounter() - i0, dc = dsp.getCycles() - c0;
                     if (di >= 1 && dc + 1 >= di && dc + 1 - di < 64) d.spinCycles = (int)(dc + 1 - di);
                 }
