@@ -99,6 +99,7 @@ struct KemperCore::Impl {
     bool    hasSpinSkip = false;
     bool    hasSpinSkip2 = false;
     bool    spinSkip2Armed = false;
+    bool    hasSpinSkipSet = false;
     uint64_t spinSkips = 0;
     // measurement (2026-12-11): renderBlock loop passes, and with KERNAMP_PCHIST=1 the PC each pass ends at
     uint64_t loopPasses = 0;
@@ -135,6 +136,7 @@ struct KemperCore::Impl {
     Impl(const KemperCoreConfig& c) : cfg(c) {
         hasSpinSkip  = !c.spinSkip.empty();
         hasSpinSkip2 = !c.spinSkip2.empty();
+        hasSpinSkipSet = !c.spinSkipSet.empty();
         useJit = (c.jitAfterFrame >= 0);
         if (cfg.outputLookahead > kMaxLookahead) cfg.outputLookahead = kMaxLookahead;
         jitFixDoSet.insert(c.jitFixDo.begin(), c.jitFixDo.end());
@@ -603,6 +605,23 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
                     const uint32_t untilPeriph = d.dsp.getRemainingPeripheralsCycles();
                     const TWord step = (rem < untilPeriph) ? rem : (TWord)untilPeriph;
                     if (step > 1) { d.dsp.fastForward(step-1, step-1); d.spinSkips++; }
+                    break;
+                }
+            }
+        }
+
+        // SPINSKIPSET (2026-12-11): the brset spin of the frame-sync wait, which waits for TFS to clear (14.2.x: P:$891, 48 % of
+        // all passes through this loop ended there, 73 per frame, M1 KERNAMP_PCHIST). Same guards and the same full step as
+        // SPINSKIP: post-load only (as the JIT's own skipToFrameSync), no pending SHI byte, never past the next peripheral event.
+        if (d.hasSpinSkipSet && d.spinSkip2Armed && d.pX.shiRxCount() == 0) {
+            const uint32_t pcnow = d.dsp.getPC().toWord();
+            for (uint32_t a : d.cfg.spinSkipSet) {
+                if (a == pcnow) {
+                    auto* p = static_cast<Peripherals56362*>(d.dsp.getPeriph(0));
+                    const TWord rem = p->getEsaiClock().getRemainingInstructionsUntil<false>(p->getEsai().getTransmitFrameSync() != 0);
+                    const uint32_t untilPeriph = d.dsp.getRemainingPeripheralsCycles();
+                    const TWord step = (rem < untilPeriph) ? rem : (TWord)untilPeriph;
+                    if (step > 0) { d.dsp.fastForward(step, step); d.spinSkips++; }
                     break;
                 }
             }

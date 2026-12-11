@@ -42,6 +42,10 @@ struct KemperCoreConfig {
     // Spin-skip (speed) -- PC addresses are firmware-specific; caller must match segDir's version
     std::vector<uint32_t> spinSkip;        // e.g. {0x893} for 14.2.1, {0x89f} for 8.0.6
     std::vector<uint32_t> spinSkip2;       // e.g. {0x89d, 0x40b50} for 8.0.6 (no known 14.2.1 equivalent yet)
+    // the other half of the frame-sync wait (2026-12-11): a `brset #M_TFS,x:M_SAISR,*` that spins while TFS is still set, e.g.
+    // {0x891} for 14.2.x (P:$88F..$895: brclr -> $893; $891 brset TFS spin; $893 brclr TFS spin = spinSkip; rts). Fast-forwards
+    // the whole way to the next event like spinSkip (not step-1 like spinSkip2), only after the rig has loaded.
+    std::vector<uint32_t> spinSkipSet;
 
     // JIT
     int  jitAfterFrame = -1;               // -1 = off (interpreter only)
