@@ -69,8 +69,9 @@ Baseline first, on the commit before the change, then the same on the branch:
    rates), callgrind before / after per function; turn the default on only if bit-identical and the count drops.
 2. **Remaining `renderBlock` checks** (about 17 %): the SPINSKIP PC scan, the `shiRxCount` reads (up to three per
    pass), the post-exec hook test. Each one separately measured; the order of the reads must not change behaviour.
-3. **JIT invalidation on X/Y writes into compiled code** (REVIEW_PLAN 3c): then `jitAfterFrame = 8000` can go and the
-   first 8000 frames run compiled. Correctness first (6505 #2 differs from the interpreter by about -43 dB on rig load).
+3. ~~**JIT invalidation on X/Y writes into compiled code**~~ (REVIEW_PLAN 3c) -- done 2026-12-11 (round A): `guardBridgedCode`,
+   bit-identical, no measurable cost. `jitAfterFrame = 8000` stays for another reason (DO-loop time model during the boot, see
+   AGENTS.md); the 6505 #2 rig-load residue no longer exists.
 4. **Peripheral emulation** (about 15 %): ESAI clock and interrupt paths in `engine/dsp56300`.
 5. **Plug-in side**: `UpdateStatusText` rebuilds its string every idle tick (small allocations, not a real cost);
    cache it only if a profile shows it.
