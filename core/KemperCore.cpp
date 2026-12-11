@@ -104,7 +104,11 @@ struct KemperCore::Impl {
     // measurement (2026-12-11): renderBlock loop passes, and with KERNAMP_PCHIST=1 the PC each pass ends at
     uint64_t loopPasses = 0;
     uint64_t nativeSpinPasses = 0;   // round C: passes of the frame-sync spin run without its JIT block (see renderBlock)
-    int spinCycles = -1;             // cycles the spin instruction's JIT block adds per pass (measured once, -1 = not yet)
+    int spinCycles = -1;
+    // round C: blocks compiled within a second of a live rig change are compiled without the JIT optimizer (see sendSysEx)
+    size_t lightUntil = 0;           // frame the optimizer comes back on (0 = on)
+    bool lightCompile = true;        // KemperCoreConfig::jitLightCompileOnRigChange, KERNAMP_LIGHTCHANGE
+    void setOptimizer(bool on) { auto c = dsp.getJit().getConfig(); if (c.enableOptimizer != on) { c.enableOptimizer = on; dsp.getJit().setConfig(c); } }             // cycles the spin instruction's JIT block adds per pass (measured once, -1 = not yet)
     std::unordered_map<uint32_t, uint64_t> pcHist;
     bool pcHistOn = [] { const char* e = std::getenv("KERNAMP_PCHIST"); return e && *e == '1'; }();
 
@@ -390,9 +394,12 @@ void KemperCore::Impl::configureJit()
         static const int env = [] { const char* e = std::getenv("KERNAMP_SKIPFULL"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
         dsp.setFrameSyncSkipFullStep(env < 0 ? cfg.jitSkipFullStep : env == 1);
     }
-    {   // KERNAMP_JITOPT=0: no JIT optimizer pass (measurement, round C: compile time inside a rig change)
+    {   // KERNAMP_JITOPT=0: no JIT optimizer pass at all (measurement, round C: compile time inside a rig change)
         static const int env = [] { const char* e = std::getenv("KERNAMP_JITOPT"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
-        if (env >= 0) jcfg.enableOptimizer = env == 1;
+        if (env >= 0) cfg.jitOptimizer = env == 1;
+        jcfg.enableOptimizer = cfg.jitOptimizer;
+        static const int light = [] { const char* e = std::getenv("KERNAMP_LIGHTCHANGE"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
+        lightCompile = light < 0 ? cfg.jitLightCompileOnRigChange : light == 1;
     }
     {   // KERNAMP_CODEGUARD=0 / 1 overrides (measurement)
         static const int env = [] { const char* e = std::getenv("KERNAMP_CODEGUARD"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
@@ -580,6 +587,7 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
 {
     auto& d = *m_impl;
 
+    if (d.lightUntil && d.currentFrame >= d.lightUntil) { d.lightUntil = 0; d.setOptimizer(d.cfg.jitOptimizer); }
     d.rxBuf = in;
     d.rxLen = in ? n : 0;
     d.txBufL = outL;
@@ -898,6 +906,17 @@ void KemperCore::sendSysEx(const uint8_t* data, size_t len)
     auto& d = *m_impl;
     // Append to the existing queue (may be called while a rig is loading)
     d.rigQueue.insert(d.rigQueue.end(), data, data + len);
+    /*  Round C (2026-12-11): a rig change into the running engine (a patch frame, not a single parameter write) makes the
+        DSP run firmware code that was not compiled yet (the first change: ~40 blocks) or that the change wrote anew
+        (later ones: a few), and the JIT compiles each block inside the audio block that first runs it. On the M1 that put a
+        few audio blocks of a 32-frame buffer over their time (105-117 %, the others ~60 %); without the optimizer pass a
+        block compiles in about two thirds of the time. So for a second after a change new blocks skip that pass (they run
+        about as fast: the optimizer is ~1 % of the steady speed, all blocks together). Output unchanged (the optimizer
+        works on host code; dsp_bench rig-change run, same MD5 with it on and off). */
+    if (len > 64 && d.lightCompile && d.jitActive && d.rigLoadedAt != (size_t)-1) {
+        d.setOptimizer(false);
+        d.lightUntil = d.currentFrame + 44100;
+    }
     if (!d.rigInjecting) {
         d.rigInjecting = true;
         d.rigLastFedFrame = (size_t)-1;

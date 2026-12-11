@@ -68,6 +68,11 @@ struct KemperCoreConfig {
     // idle timers ask for no peripheral updates (dsp56k::Timers::setSkipWhenIdle, 2026-12-11, round C): the firmware never
     // enables a timer, and their 2048-instruction updates were half of all peripheral events. KERNAMP_TIMERSKIP=0 / 1 overrides.
     bool timersSkipIdle = true;
+    // the JIT's optimizer pass (dsp56k::JitConfig::enableOptimizer; KERNAMP_JITOPT=0 turns it off for a measurement)
+    bool jitOptimizer = true;
+    // for a second after a live rig change, new JIT blocks are compiled without the optimizer pass (round C, 2026-12-11; see
+    // KemperCore::sendSysEx). KERNAMP_LIGHTCHANGE=0 / 1 overrides.
+    bool jitLightCompileOnRigChange = true;
     std::vector<uint32_t> jitFixDo;        // default: {0x2f64}
     uint32_t jitInterpLo = 0, jitInterpHi = 0;
 
