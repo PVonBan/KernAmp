@@ -1,0 +1,11 @@
+# KernAmp UI test: the latency reported to the host follows Live mode (2026-12-11, round A).
+# Expected at 44.1 kHz: 193 with Live off, 129 with Live on (more at other rates: DSP delay scaled + the resampler).
+waitready
+wait 1500
+dump 00_live_off
+live
+wait 1500
+dump 01_live_on
+live
+wait 1500
+dump 02_live_off_again
