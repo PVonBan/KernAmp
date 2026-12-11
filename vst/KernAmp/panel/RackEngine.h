@@ -520,6 +520,14 @@ class RackEngine {
   std::vector<uint8_t> m_dspMsg;                    // UI: the frame being assembled
   void pollDsp();
   void onDspValue(int id, int v);
+ public:
+  // measurement (KERNAMP_DSPLOG=1, round B): every value the DSP reported to the ARM side since the engine started --
+  // count, first, last, min, max -- with the firmware's parameter path; empty otherwise
+  struct DspSeen { int count = 0, first = 0, last = 0, lo = 1 << 30, hi = -1; };
+  const std::map<int, DspSeen>& DspReports() const { return m_dspSeen; }
+  std::string ParamPath(int nrpn) const { return m_fw.pathFor(nrpn); }
+ private:
+  std::map<int, DspSeen> m_dspSeen;
   void onDspBlob(int bank, const std::vector<uint8_t>& data);
 
   struct Profiling {

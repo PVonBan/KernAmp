@@ -2528,6 +2528,15 @@ void RackEngine::pollDsp() {
 }
 
 void RackEngine::onDspValue(int id, int v) {
+  static const bool logDsp = [] { const char* e = std::getenv("KERNAMP_DSPLOG"); return e && *e == '1'; }();
+  if (logDsp) {
+    DspSeen& d = m_dspSeen[id];
+    if (!d.count) d.first = v;
+    ++d.count;
+    d.last = v;
+    d.lo = std::min(d.lo, v);
+    d.hi = std::max(d.hi, v);
+  }
   if (id == 512 && !HostTempoActive()) {   // Patch/Tempo: the DSP's answer to TAP / its beat scanner
     const auto now = std::chrono::steady_clock::now();
     if (m_dspTapHeld || m_beatScan || now < m_tapEditUntil) {

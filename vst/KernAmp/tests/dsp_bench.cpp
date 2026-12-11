@@ -46,6 +46,11 @@ int main(int argc, char** argv) {
 #ifdef KERNAMP_PERIPH_STATS
   for (int i = 0; i < 6; ++i) dsp56k::g_periphMinSource[i] = dsp56k::g_periphDelaySum[i] = dsp56k::g_skipStats[i] = 0;
 #endif
+  // measurement (round B): KERNAMP_TUNERPROBE=1 puts the mode knob on TUNER and hands the DSP's reports to the engine
+  // after every block (with KERNAMP_DSPLOG=1 they are listed at the end); KERNAMP_BENCHHZ sets the test tone (110 Hz)
+  const bool tunerProbe = [] { const char* t = std::getenv("KERNAMP_TUNERPROBE"); return t && *t == '1'; }();
+  const double toneHz = [] { const char* t = std::getenv("KERNAMP_BENCHHZ"); return t && *t ? atof(t) : 110.0; }();
+  if (tunerProbe) { e.SetMode(1); e.Idle(0); }
   std::vector<int32_t> in(block), l(block), r(block);
   FILE* raw = argc > 6 ? fopen(argv[6], "wb") : nullptr;
   std::vector<size_t> overFrames;   // start frame of each block above 100 % after the first second
@@ -55,11 +60,13 @@ int main(int argc, char** argv) {
   size_t laterBlocks = 0, over50 = 0, over100 = 0;          // after the first second: blocks above 50 / 100 % of their time
   while (done < frames) {
     const size_t n = std::min(block, frames - done);
-    for (size_t i = 0; i < n; ++i) in[i] = (int32_t)(0.1 * 8388607.0 * std::sin(2 * M_PI * 110.0 * (double)(ph++) / 44100.0));
+    for (size_t i = 0; i < n; ++i) in[i] = (int32_t)(0.1 * 8388607.0 * std::sin(2 * M_PI * toneHz * (double)(ph++) / 44100.0));
     const auto b0 = clk::now();
     KemperCore* core = e.BeginBlock(true);
     if (core) core->renderBlock(in.data(), l.data(), r.data(), n);
+    if (core && tunerProbe) e.AfterRender(*core);
     e.EndBlock();
+    if (tunerProbe && (done / n) % 8 == 0) e.Idle(0);
     if (raw) for (size_t i = 0; i < n; ++i) { const int32_t lr[2] = {l[i], r[i]}; fwrite(lr, sizeof lr, 1, raw); }
     const double dt = std::chrono::duration<double>(clk::now() - b0).count();
     renderSec += dt;
@@ -75,6 +82,13 @@ int main(int argc, char** argv) {
     done += n;
   }
   if (raw) fclose(raw);
+  if (tunerProbe) {
+    e.Idle(0);
+    for (int id = 16318; id <= 16334; ++id) printf("param %d %s\n", id, e.ParamPath(id).c_str());
+    for (const auto& kv : e.DspReports())
+      printf("dsp report %5d %-44s n %5d first %5d last %5d min %5d max %5d\n", kv.first, e.ParamPath(kv.first).c_str(), kv.second.count,
+             kv.second.first, kv.second.last, kv.second.lo, kv.second.hi);
+  }
   if (const char* sn = std::getenv("KERNAMP_STORENEW"); sn && *sn == '1') {   // round B: STORE as a new rig (old-format conversion)
     e.Idle(0);
     std::string path;
