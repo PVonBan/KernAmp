@@ -136,6 +136,21 @@ struct KemperCore::Impl {
         hasSpinSkip  = !c.spinSkip.empty();
         hasSpinSkip2 = !c.spinSkip2.empty();
         useJit = (c.jitAfterFrame >= 0);
+        {   // KERNAMP_BOOTINTERP / KERNAMP_BOOTINTERP_UNTIL (measurement), see KemperCoreConfig::bootInterp
+            static const char* const env = std::getenv("KERNAMP_BOOTINTERP");
+            static const char* const until = std::getenv("KERNAMP_BOOTINTERP_UNTIL");
+            if (env) {
+                cfg.bootInterp.clear();
+                const char* p = env;
+                unsigned lo = 0, hi = 0; int used = 0;
+                while (*p && std::sscanf(p, "%x-%x%n", &lo, &hi, &used) == 2) {
+                    cfg.bootInterp.emplace_back(lo, hi);
+                    p += used;
+                    if (*p == ',') ++p;
+                }
+            }
+            if (until && *until) cfg.bootInterpUntilFrame = (size_t)std::atol(until);
+        }
         if (cfg.outputLookahead > kMaxLookahead) cfg.outputLookahead = kMaxLookahead;
         jitFixDoSet.insert(c.jitFixDo.begin(), c.jitFixDo.end());
         if (!jitFixDoSet.empty()) { jitFixDoLo = *jitFixDoSet.begin(); jitFixDoHi = *jitFixDoSet.rbegin(); }
@@ -570,6 +585,7 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
     // only read in the constructor). Decided once per call, so the JIT branch below does not read the program counter
     // and test two ranges on every block when neither is set (callgrind-measured on the PC before it is kept).
     const bool jitDebugRanges = (d.cfg.jitInterpHi > d.cfg.jitInterpLo) || !d.jitFixDoSet.empty();
+    const bool bootRanges = !d.cfg.bootInterp.empty() && d.currentFrame < d.cfg.bootInterpUntilFrame;
     const bool pcHist = d.pcHistOn;
 
     uint64_t k = 0;
@@ -582,7 +598,7 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
         true inside this call (only loadRig / sendSysEx set it, between calls), jitActive stays true. Same order of every
         step as the general loop, so the output is the same (M1 identity gate, see AGENTS.md). */
     static const bool noFast = [] { const char* e = std::getenv("KERNAMP_NOFASTLOOP"); return e && *e == '1'; }();   // A/B measurement
-    const bool fast = !noFast && d.useJit && d.jitActive && !jitDebugRanges && !pcHist && !d.rigInjecting && !d.hooks.onPostExec &&
+    const bool fast = !noFast && d.useJit && d.jitActive && !jitDebugRanges && !bootRanges && !pcHist && !d.rigInjecting && !d.hooks.onPostExec &&
                       !d.hasSpinSkip2 && d.cfg.spinSkip.size() <= 1;
     if (fast) {
         auto& dsp = d.dsp;
@@ -660,7 +676,15 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
 
         // Instruction dispatch: interpreter by default, JIT when active and threshold reached
         if (d.useJit && d.jitActive) {
-            if (!jitDebugRanges) {
+            bool interp = false;
+            if (bootRanges && d.currentFrame < d.cfg.bootInterpUntilFrame) {
+                const uint32_t pcNow = d.dsp.getPC().toWord();
+                for (const auto& r : d.cfg.bootInterp)
+                    if (pcNow >= r.first && pcNow < r.second) { interp = true; break; }
+            }
+            if (interp) {
+                d.dsp.execInterpreter();   // a DO loop here runs to its end, as on the interpreter-only engine
+            } else if (!jitDebugRanges) {
                 d.dsp.exec();
             } else {
                 const uint32_t pcNow = d.dsp.getPC().toWord();

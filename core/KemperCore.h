@@ -21,6 +21,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #define KEMPERCORE_API_VERSION 1
@@ -67,6 +68,15 @@ struct KemperCoreConfig {
     bool jitGuardBridgedCode = true;
     std::vector<uint32_t> jitFixDo;        // default: {0x2f64}
     uint32_t jitInterpLo = 0, jitInterpHi = 0;
+    // Boot ranges run on the interpreter while the JIT is already on (2026-12-11, round A). The interpreter runs a DO loop
+    // to its end inside one call -- no interrupt or peripheral in between -- while the JIT leaves the loop between blocks
+    // and services interrupts. The firmware's start-up linker (P:$19F2 ...) and its code loader (P:$1F27 ...) are long
+    // DO loops, so a JIT that starts before they are done boots into a slightly different state than the interpreter
+    // (-49 to -86 dB against it). With these ranges interpreted until bootInterpUntilFrame, the JIT can start at frame 2
+    // and still give the interpreter's output. Empty = off. KERNAMP_BOOTINTERP="lo-hi,lo-hi" (hex) and
+    // KERNAMP_BOOTINTERP_UNTIL=<frame> override (measurement).
+    std::vector<std::pair<uint32_t, uint32_t>> bootInterp;
+    size_t bootInterpUntilFrame = 0;
 
     // Rig / sound
     int  directOutputSource = 6;           // NRPN 16282
