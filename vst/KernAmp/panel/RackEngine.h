@@ -638,7 +638,11 @@ class RackEngine {
   // about 30 times a second while the tuner is selected; 8192 = in tune, 163.84 per cent (+-50 cents full scale; measured
   // 2026-12-11 on the M1: 435 / 440 / 445 Hz -> 4935 / 8183 / 11386)
   int m_dspTune = -1;
-  int m_dspTuneN = 0;   // readings since the tuner was selected (the first few can still be the previous input's)
+  int m_dspTuneN = 0;
+  bool m_tunerFromDsp = false;   // the LCD's cents are the DSP's (last update)
+ public:
+  bool TunerFromDsp() const { return m_tunerFromDsp; }
+ private:   // readings since the tuner was selected (the first few can still be the previous input's)
  public:
   int DspTune() const { return m_dspTune; }   // the last Global/Tuner/Tune the DSP reported (-1: none)
  private:

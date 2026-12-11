@@ -1119,11 +1119,24 @@ void RackEngine::updateTuner() {
     // The cents come from the DSP's own tuner when it reports (round B, 2026-12-11; the device shows that reading): it gives
     // the deviation from the nearest note only, so the note and octave stay this detector's -- taken as the note the DSP's
     // deviation points to, so the two agree at the +-50 cent edge
+    // The DSP's note is not reported, so its reading is taken only while it agrees with this detector to 15 cents (the
+    // same note; across the +-50 edge too): right after the input changes the DSP's tuner still sits on the old note
+    // (rack_e2e: pinned at +50 for the first reports of a new 110 Hz tone), and then this detector shows
     if (m_dspTune >= 0 && m_dspTuneN >= 8 && now - m_dspTuneAt < std::chrono::milliseconds(300)) {
       const double cents = std::max(-50.0, std::min(50.0, (m_dspTune - 8192) / 163.84));
-      m = (int)std::lround(midi - cents / 100.0);
-      midi = m + cents / 100.0;
-      f0 = 440.0 * std::pow(2.0, (midi - 69) / 12.0);
+      const double own = (midi - m) * 100.0;
+      double d = std::fabs(cents - own);
+      d = std::min(d, std::fabs(d - 100.0));
+      if (d <= 15.0) {
+        m = (int)std::lround(midi - cents / 100.0);
+        midi = m + cents / 100.0;
+        f0 = 440.0 * std::pow(2.0, (midi - 69) / 12.0);
+        m_tunerFromDsp = true;
+      } else {
+        m_tunerFromDsp = false;
+      }
+    } else {
+      m_tunerFromDsp = false;
     }
     m_panel.SetTuner(true, kNames[((m % 12) + 12) % 12], m / 12 - 1, (float)((midi - m) * 100.0), (float)f0);
   } else {
