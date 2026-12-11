@@ -532,6 +532,19 @@ class RackEngine {
     bool changed = false;
     int generation = 0;                             // +1 for every complete blob set from the DSP
   } m_prof;
+  // An old-format rig (profile in banks 0x10 / 0x20) converted by the DSP when it loads: the v3 blobs and the values it
+  // reports in the same burst (16097 lamport ... 0), kept for STORE, which writes them into the file in place of the old
+  // banks as the device's ARM does (DSPInFilter takes 0x11..0x41 back; 2026-12-11, round B)
+  struct Converted {
+    bool burst = false;
+    std::map<int, std::vector<uint8_t>> burstBlobs, blobs;
+    std::map<int, int> burstValues, values;
+    std::string rigPath;                            // the rig they belong to
+  } m_conv;
+  bool rigHasOldProfile() const;
+  std::map<int, std::vector<uint8_t>> storeBlobs(std::set<int>& drop) const;   // m_conv + m_prof for WriteKipr
+  std::map<int, int> storeValues() const;                                       // m_conv values under the panel edits
+  void storedConverted();
   std::atomic<float> m_sendPk{0.f}, m_retPk{0.f};   // peaks since the UI last looked (linear, audio -> UI)
   float m_sendDb = -120.f, m_retDb = -120.f;        // UI: shown levels (peak hold with a fall-off)
   std::chrono::steady_clock::time_point m_meterAt;

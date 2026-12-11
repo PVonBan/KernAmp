@@ -165,8 +165,33 @@ static void realTests(const std::string& dir) {
   std::printf("real rigs: %zu files, %d identity-exact, %d composed, %d without amp, %d without cabinet\n", files.size(), identical, composed, noAmp, noCab);
 }
 
+// round B (2026-12-11): STORE of an old-format rig the DSP converted -- WriteKipr drops the old banks and appends the v3
+// blobs the file has no event for; an existing bank is replaced in place; everything else stays
+static void writeBackTests() {
+  Bytes t;
+  ev(t, str(1, "Old"));
+  ev(t, params(1280, {1, 2, 3}));
+  ev(t, blob(0x10, 0x05)); ev(t, blob(0x20, 0x06));
+  ev(t, params(6400, {9, 9}));
+  const Bytes old = file(t);
+  Bytes out; std::string err;
+  std::map<int, Bytes> v3 = {{0x11, Bytes(524, 0x11)}, {0x21, Bytes(524, 0x21)}, {0x31, Bytes(524, 0x31)}, {0x41, Bytes(524, 0x41)}};
+  CHECK(WriteKipr(old, {{1281, 77}}, {}, out, err, v3, {0x10, 0x20}));
+  KiprRig r;
+  CHECK(ParseKipr(out, r, err));
+  CHECK(!r.blobs.count(0x10) && !r.blobs.count(0x20));
+  for (const auto& kv : v3) CHECK(r.blobs.count(kv.first) && r.blobs[kv.first] == kv.second);
+  CHECK(r.params[1280] == (std::vector<int>{1, 77, 3}) && r.params[6400] == (std::vector<int>{9, 9}) && r.strings[1] == "Old");
+  // nothing to drop or add: the bytes stay the same
+  CHECK(WriteKipr(old, {}, {}, out, err) && out == old);
+  // a bank the file has is replaced in place, not appended a second time
+  CHECK(WriteKipr(old, {}, {}, out, err, {{0x10, Bytes(4, 0x07)}}));
+  CHECK(ParseKipr(out, r, err) && r.blobs[0x10] == Bytes(4, 0x07) && out.size() == old.size());
+}
+
 int main(int argc, char** argv) {
   syntheticTests();
+  writeBackTests();
   if (argc > 1) realTests(argv[1]);
   if (g_fail) { std::printf("kipr_compose_test: %d FAILED\n", g_fail); return 1; }
   std::printf("kipr_compose_test: all passed\n");

@@ -177,6 +177,13 @@ void RackEngine::releaseEngine() {
 }
 
 void RackEngine::Release() {
+  // The looper lives in the DSP's memory (ARM only forwards its keys), so a new engine starts with an empty one. A host
+  // deactivates / reactivates the plug-in around an offline export and when its settings change; the engine does not
+  // depend on the host (its rate is the DSP's own 44.1 kHz, the host-rate bridge is outside it), so while the looper holds
+  // a loop (LooperState other than Empty) the running engine is kept instead of rebuilt and the loop survives
+  // (2026-12-11, round B). Without a loop nothing changes. A rebuild because the firmware, the segments or the model
+  // changed (Configure) still starts an empty looper: it is another DSP program.
+  if (m_looperState > 0 && m_core && m_ready.load(std::memory_order_acquire) && m_isOwner.load(std::memory_order_acquire)) return;
   m_claimAttempted.store(true);
   releaseEngine();
   // The model -- and so the panel -- keeps every change made since the rig was loaded, but the next engine
@@ -473,13 +480,19 @@ void RackEngine::warm() {
     for (size_t done = 0; done < frames && !m_abortWarm.load(std::memory_order_relaxed);) {
       const size_t c = std::min(CHUNK, frames - done);
       m_core->renderBlock(zin.data(), ol.data(), orr.data(), c);
+      AfterRender(*m_core);
       done += c;
     }
   };
+  // What the DSP reports during the warm-up reaches the UI too (2026-12-11, round B): from the end of the boot settle,
+  // so the conversion burst of an old-format rig's profile (m_conv, kept for STORE) is not lost. AfterRender only reads
+  // the DSP's transmit ring, and no audio block runs on this engine before it is ready (one producer).
   run(12000);                         // boot-settle before injection
   auto waitLoaded = [&] {             // the SHI feed is paced (msgGap / msgGapSmall frames per message)
-    for (size_t guard = 0; m_core->isRigLoading() && guard < 600000 && !m_abortWarm.load(std::memory_order_relaxed); guard += CHUNK)
+    for (size_t guard = 0; m_core->isRigLoading() && guard < 600000 && !m_abortWarm.load(std::memory_order_relaxed); guard += CHUNK) {
       m_core->renderBlock(zin.data(), ol.data(), orr.data(), CHUNK);
+      AfterRender(*m_core);
+    }
   };
   m_core->loadRig(m_stream.data(), m_stream.size());
   waitLoaded();
@@ -1170,7 +1183,8 @@ bool RackEngine::StoreRig(bool asNew, std::string* written) {
   if (!CanStore()) return false;
   std::vector<uint8_t> out;
   std::string err;
-  if (!WriteKipr(m_rigBytes, m_panel.Edits(), m_stringEdits, out, err, m_prof.blobs)) { m_error = "store: " + err; return false; }
+  std::set<int> drop;
+  if (!WriteKipr(m_rigBytes, storeValues(), m_stringEdits, out, err, storeBlobs(drop), drop)) { m_error = "store: " + err; return false; }
   std::string dir, stem, ext;
   splitPath(m_settings.rigPath, dir, stem, ext);
   if (IsPreviewPath(m_settings.rigPath)) {   // not a file: a new rig in the rig browser's folder
@@ -1195,6 +1209,7 @@ bool RackEngine::StoreRig(bool asNew, std::string* written) {
   m_rigBytes = out;
   m_stringEdits.clear();  // in the file now
   m_prof.blobs.clear();   // in the file now (the engine already plays them)
+  storedConverted();
   m_rigInfo.erase(m_settings.rigPath);
   m_rigInfo.erase(path);
   m_panel.ClearEdits();
@@ -1233,7 +1248,8 @@ bool RackEngine::StoreRigToSlot(int index, int slot, std::string* what) {
 bool RackEngine::storeSlotTo(int bankId, int slot, std::string* what) {
   std::vector<uint8_t> out;
   std::string err;
-  if (!WriteKipr(m_rigBytes, m_panel.Edits(), m_stringEdits, out, err, m_prof.blobs)) { m_error = "store: " + err; return false; }
+  std::set<int> drop;
+  if (!WriteKipr(m_rigBytes, storeValues(), m_stringEdits, out, err, storeBlobs(drop), drop)) { m_error = "store: " + err; return false; }
   const std::vector<uint8_t> track = kiprTrack(out);
   if (track.empty()) { m_error = "store: no rig track"; return false; }
   const std::string folder = browseFolder();
@@ -1260,6 +1276,7 @@ bool RackEngine::storeSlotTo(int bankId, int slot, std::string* what) {
     m_rigBytes = out;
     m_stringEdits.clear();
     m_prof.blobs.clear();
+    storedConverted();
     m_panel.ClearEdits();
   }
   m_perfLib.load(m_settings.fwDir, folder);   // the overlay's stamp changed: reread
@@ -1309,7 +1326,8 @@ bool RackEngine::StoreSnapshot(std::string* written) {
   if (!CanStore()) return false;
   std::vector<uint8_t> out;
   std::string err;
-  if (!WriteKipr(m_rigBytes, m_panel.Edits(), m_stringEdits, out, err, m_prof.blobs)) { m_error = "snapshot: " + err; return false; }
+  std::set<int> drop;
+  if (!WriteKipr(m_rigBytes, storeValues(), m_stringEdits, out, err, storeBlobs(drop), drop)) { m_error = "snapshot: " + err; return false; }
   std::string dir, stem, ext;
   splitPath(m_settings.rigPath, dir, stem, ext);
   if (IsPreviewPath(m_settings.rigPath)) { dir = browseFolder(); ext = ".kipr"; }
@@ -2535,6 +2553,24 @@ void RackEngine::onDspValue(int id, int v) {
     return;
   }
   if (id == 16097) {   // lamport time: non-zero opens a profile burst, 0 closes it
+    if (v != 0 && !(m_prof.phase == ProfPhase::Measuring || m_prof.phase == ProfPhase::Collecting || m_prof.phase == ProfPhase::Refining)
+        && rigHasOldProfile()) {
+      // the DSP converting the loaded old-format rig's profile: kept for STORE (m_conv), not a new profile
+      m_conv.burst = true;
+      m_conv.burstBlobs.clear();
+      m_conv.burstValues.clear();
+      m_prof.burst = false;
+      return;
+    }
+    if (v == 0 && m_conv.burst) {
+      m_conv.burst = false;
+      if (m_conv.burstBlobs.count(0x11) && m_conv.burstBlobs.count(0x21) && m_conv.burstBlobs.count(0x31)) {
+        m_conv.blobs = m_conv.burstBlobs;
+        m_conv.values = m_conv.burstValues;
+        m_conv.rigPath = m_settings.rigPath;
+      }
+      return;
+    }
     if (v != 0) {
       // Only while a measurement / refine is waiting for its result. The DSP also answers every load of a rig whose
       // profile is in the old format (banks 0x10/0x20) with such a burst: the profile converted to v3 (2026-11-20,
@@ -2573,6 +2609,7 @@ void RackEngine::onDspValue(int id, int v) {
   // Anything else is a value: the profile's amp parameters after a measurement (edits: the rig changed, STORE
   // writes them), or what the DSP reports in passing (Return Level, LEDs, AmpModelGain...): the model only.
   const bool edit = id < 16000 && m_prof.phase == ProfPhase::Collecting;
+  if (m_conv.burst && id < 16000) m_conv.burstValues[id] = v;
   m_panel.Receive(id, v, edit);
   if (edit) m_prof.changed = true;
   if (id == 16077 && m_prof.phase != ProfPhase::Off) updateProfilingView();
@@ -2580,6 +2617,33 @@ void RackEngine::onDspValue(int id, int v) {
 
 void RackEngine::onDspBlob(int bank, const std::vector<uint8_t>& data) {
   if (m_prof.burst) m_prof.burstBlobs[bank] = data;
+  if (m_conv.burst) m_conv.burstBlobs[bank] = data;
+}
+
+bool RackEngine::rigHasOldProfile() const {
+  return m_haveRig && (m_rig.blobs.count(0x10) || m_rig.blobs.count(0x20)) && !m_rig.blobs.count(0x31);
+}
+
+std::map<int, std::vector<uint8_t>> RackEngine::storeBlobs(std::set<int>& drop) const {
+  std::map<int, std::vector<uint8_t>> b;
+  drop.clear();
+  if (!m_conv.blobs.empty() && m_conv.rigPath == m_settings.rigPath && rigHasOldProfile()) {
+    b = m_conv.blobs;   // the converted profile replaces the old banks, as on the device
+    drop = {0x10, 0x20};
+  }
+  for (const auto& kv : m_prof.blobs) b[kv.first] = kv.second;   // a new measurement wins
+  return b;
+}
+
+std::map<int, int> RackEngine::storeValues() const {
+  std::map<int, int> v;
+  if (!m_conv.values.empty() && m_conv.rigPath == m_settings.rigPath && rigHasOldProfile()) v = m_conv.values;
+  for (const auto& kv : m_panel.Edits()) v[kv.first] = kv.second;   // the panel's edits win
+  return v;
+}
+
+void RackEngine::storedConverted() {
+  m_conv = Converted{};   // in the file now; the rig is v3 from here on
 }
 
 void RackEngine::sendNrpn(int n, int v) {

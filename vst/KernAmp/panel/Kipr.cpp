@@ -235,7 +235,7 @@ bool ParseKipr(const std::vector<uint8_t>& b, KiprRig& rig, std::string& err) {
 
 bool WriteKipr(const std::vector<uint8_t>& b, const std::map<int, int>& values,
                const std::map<int, std::string>& strings, std::vector<uint8_t>& out, std::string& err,
-               const std::map<int, std::vector<uint8_t>>& blobs) {
+               const std::map<int, std::vector<uint8_t>>& blobs, const std::set<int>& dropBanks) {
   if (!LooksLikeKipr(b)) { err = "not a .kipr/.krig file (no KThd header)"; return false; }
   size_t t = 0;
   for (; t + 4 <= b.size(); ++t) if (b[t] == 'K' && b[t + 1] == 'T' && b[t + 2] == 'r' && b[t + 3] == 'k') break;
@@ -251,6 +251,7 @@ bool WriteKipr(const std::vector<uint8_t>& b, const std::map<int, int>& values,
   };
   std::vector<uint8_t> track, tail;
   std::set<int> carried;              // parameter ids the file has blocks for
+  std::set<int> blobBanks;            // blob banks the file has events for
   uint8_t product = 0, device = 0;    // of the file's own Kemper SysEx, for appended blocks
   bool haveIds = false;
   size_t i = start;
@@ -288,6 +289,8 @@ bool WriteKipr(const std::vector<uint8_t>& b, const std::map<int, int>& values,
           p[k + 1] = (uint8_t)(v & 0x7F);
         }
       } else if (func == 4 && p.size() >= 13) {   // <slot> 00 <bank> 00 00 <len_hi> <len_lo> <data>
+        if (dropBanks.count(p[8])) continue;   // the event is left out (its delta time is 0 in every rig file seen)
+        blobBanks.insert(p[8]);
         auto it = blobs.find(p[8]);
         if (it != blobs.end()) {
           std::vector<uint8_t> q(p.begin(), p.begin() + 13);
@@ -335,6 +338,20 @@ bool WriteKipr(const std::vector<uint8_t>& b, const std::map<int, int>& values,
       p.push_back((uint8_t)(v >> 7));
       p.push_back((uint8_t)(v & 0x7F));
     }
+    p.push_back(0xF7);
+    putVarlen(track, 0);
+    track.push_back(0xF0);
+    putVarlen(track, (uint32_t)p.size());
+    track.insert(track.end(), p.begin(), p.end());
+  }
+  // blob banks the file has no event for (a converted old-format profile, a profile measured for a rig without one):
+  // appended in the file's own layout, 00 20 33 <product> <device> 04 00 00 <bank> 00 00 <len 14 bit> <data> F7
+  for (const auto& kv : blobs) {
+    if (blobBanks.count(kv.first) || dropBanks.count(kv.first) || kv.second.size() > 16383) continue;
+    const size_t n = kv.second.size();
+    std::vector<uint8_t> p = {0x00, 0x20, 0x33, product, device, 0x04, 0x00, 0x00, (uint8_t)(kv.first & 0x7F), 0x00, 0x00,
+                              (uint8_t)((n >> 7) & 0x7F), (uint8_t)(n & 0x7F)};
+    for (uint8_t c : kv.second) p.push_back(c & 0x7F);
     p.push_back(0xF7);
     putVarlen(track, 0);
     track.push_back(0xF0);

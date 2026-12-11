@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 using namespace kernamp;
@@ -74,6 +75,12 @@ int main(int argc, char** argv) {
     done += n;
   }
   if (raw) fclose(raw);
+  if (const char* sn = std::getenv("KERNAMP_STORENEW"); sn && *sn == '1') {   // round B: STORE as a new rig (old-format conversion)
+    e.Idle(0);
+    std::string path;
+    const bool ok = e.StoreRig(true, &path);
+    printf("store as new: %s %s\n", ok ? "ok" : "FAILED", ok ? path.c_str() : e.Error().c_str());
+  }
   const DspInfo d = e.GetDspInfo();
   printf("warm-up %.2f s; %.1f s of audio in %.2f s: %.2fx real time (DSP load %.0f %%, worst block %.0f %%, after 1 s %.0f %%)\n",
          warm, seconds, renderSec, seconds / renderSec, 100.0 * renderSec / seconds, 100.0 * worstBlock, 100.0 * worstLater);

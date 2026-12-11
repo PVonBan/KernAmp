@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -56,10 +57,12 @@ bool LooksLikeKipr(const std::vector<uint8_t>& bytes);
 // only parameters the file already carries are changed) and string tags (ProfMIDI string id -> text,
 // e.g. the rig name) replaced. Every other byte -- header, event order, blobs, unknown events -- is
 // kept as it was, so the result is the original rig with exactly those edits. `blobs` (bank -> payload, as
-// the DSP sends them after profiling) replace the payload of blob events the file already carries.
+// the DSP sends them after profiling) replace the payload of blob events the file already carries; banks the file
+// has no event for are appended as blob events of their own (2026-12-11, round B: the v3 profile the DSP makes of an
+// old-format rig). Blob events of the banks in `dropBanks` are left out (the old-format 0x10 / 0x20 once converted).
 bool WriteKipr(const std::vector<uint8_t>& original, const std::map<int, int>& values,
                const std::map<int, std::string>& strings, std::vector<uint8_t>& out, std::string& err,
-               const std::map<int, std::vector<uint8_t>>& blobs = {});
+               const std::map<int, std::vector<uint8_t>>& blobs = {}, const std::set<int>& dropBanks = {});
 
 // Which part of a rig a file event belongs to, for splitting a rig into "amp" and "cabinet" (2026-12-11).
 // The firmware's ProfMIDI.xml defines the two profile units: ampprofile = strings 0x10..0x1B, blobs 0x10 / 0x11 / 0x21;

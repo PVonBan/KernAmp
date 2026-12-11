@@ -1308,6 +1308,14 @@ int main(int argc, char** argv) {
           run(2);
         }
       }
+      {   // round B: a host deactivate / reactivate (Release) keeps the engine, and the loop, while the looper holds one
+        e.Release();
+        e.Idle(0);
+        R.muteFrames = 44100 * 3;
+        run(2);
+        check(e.LooperState() == 4 && R.rms() > -45, "round B: the loop keeps playing across a host deactivate / reactivate",
+              "state " + std::to_string(e.LooperState()) + ", " + fmtd(R.rms()) + " dBFS");
+      }
       e.HandleMidiCC(82, 1);
       e.HandleMidiCC(82, 0);
       R.muteFrames = 44100 * 2;
