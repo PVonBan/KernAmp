@@ -1974,6 +1974,10 @@ int main(int argc, char** argv) {
       e.RigBack(1); settle();
       check(e.Settings().rigPath == b && e.RigForwardCount() >= 1, "rig history: back goes to the previous rig", name(e.Settings().rigPath));
       e.RigBack(1); settle();
+      const size_t editsNow = e.Model().Edits().size();
+      for (int i = 0; i < 60 && e.GetStatus() != RackEngine::kReady; ++i) { R.render(1); e.Idle(0); }
+      R.render(1); e.Idle(0);
+      std::printf("  [info] rig history: edits right after the step %zu, after ready %zu (live changes %d)\n", editsNow, e.Model().Edits().size(), (int)e.LiveRigChanges());
       check(e.Settings().rigPath == a && editsA > 0 && e.Model().Edits().count(bassN) && e.Model().Value(bassN, -1) == editedTo,
             "rig history: back to rig A brings its unsaved edit back", std::to_string(e.Model().Edits().size()) + " edits (had " + std::to_string(editsA) + "), bass " + std::to_string(e.Model().Value(bassN, -1)) + " (edited to " + std::to_string(editedTo) + ")");
       e.RigForward(2); settle();
