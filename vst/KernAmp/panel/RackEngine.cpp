@@ -1592,17 +1592,20 @@ constexpr int kCcRotarySpeed = 30, kCcInfinity = 95;               // module par
 int RackEngine::ccSlotBase(int slot) const { return nrpn(ccStomp(slot, "Type").c_str()); }
 
 // A module switch from MIDI: the module's On/Off as the panel's ON/OFF key sets it (an edit of the rig, as on the
-// device). CC 26 / 28 switch DLY / REV off "without spillover": the slot's StompMuteTail action (ActionController1 in
-// ProfMIDI.xml) cuts the tail first; CC 27 / 29 just switch off and the tail rings out.
+// device). CC 26 / 28 (DLY / REV "without spillover"): the firmware's PanelLogic macro MidiEffectDelayDelegate /
+// MidiEffectReverbDelegate sets Stomp 7 (8)/Mute to the value and then Stomp 7 (8)/StompMuteTail (ActionController1) to
+// the same value -- 0 switches off and cuts the tail, 1 switches on (2026-12-11, round B, read from the firmware's
+// PanelLogic.xml; until then 1 was sent before switching off, which is the "keep" value). CC 27 / 29 use the *Mix*
+// delegates, which set Mute only: the tail rings out.
 void RackEngine::ccSetModule(int slot, bool on, bool cutTail) {
   const int base = ccSlotBase(slot);
   const int en = nrpn(ccStomp(slot, "[EnableParam]").c_str());
   if (base < 0 || en < 0 || m_panel.Value(base, 0) == 0) return;   // an empty slot has nothing to switch
-  if (!on && cutTail) {
-    const int mute = nrpn(ccStomp(slot, "StompMuteTail").c_str());
-    if (mute >= 0) sendNrpn(mute, 1);
-  }
   m_panel.SetValue(en, on ? 1 : 0);
+  if (cutTail) {
+    const int mute = nrpn(ccStomp(slot, "StompMuteTail").c_str());
+    if (mute >= 0) sendNrpn(mute, on ? 1 : 0);
+  }
   ShowKnobValue(kCcModuleName[slot], on ? "On" : "Off");
 }
 

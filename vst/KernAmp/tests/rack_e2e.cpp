@@ -1140,11 +1140,33 @@ int main(int argc, char** argv) {
         e.HandleMidiCC(26, 0);
         e.Flush(nullptr);
         R.render(1);
-        check(sent(mute7) == 1 && sent(en7) == 0, "CC 26 0: DLY off, tail cut (StompMuteTail sent)");
+        // round B (PanelLogic MidiEffectDelayDelegate): Stomp 7/Mute = value, then Stomp 7/StompMuteTail = the same value
+        check(sent(mute7) == 0 && sent(en7) == 0, "CC 26 0: DLY off, tail cut (StompMuteTail = 0, as the firmware's delegate)");
         e.HandleMidiCC(27, 1);
         e.Flush(nullptr);
         R.render(1);
-        check(sent(en7) == 1, "CC 27 1: DLY on again");
+        check(sent(en7) == 1 && sent(mute7) == 0, "CC 27 1: DLY on again (the mix delegate leaves StompMuteTail alone)");
+        e.HandleMidiCC(26, 1);
+        e.Flush(nullptr);
+        R.render(1);
+        check(sent(en7) == 1 && sent(mute7) == 1, "CC 26 1: DLY on, StompMuteTail = 1");
+        // the tail: input muted at the switch, level 0.1-1.1 s after it, cut (26) vs kept (27)
+        auto tail = [&](int cc) {
+          e.HandleMidiCC(26, 1);
+          e.Flush(nullptr);
+          R.render(2);
+          R.muteFrames = 44100 * 3;
+          e.HandleMidiCC(cc, 0);
+          e.Flush(nullptr);
+          R.renderFrames(4410);
+          R.render(1);
+          return R.rms();
+        };
+        const double t26 = tail(26), t27 = tail(27);
+        check(t26 <= t27, "round B: DLY tail after CC 26 0 (cut) vs CC 27 0 (kept)", fmtd(t26) + " / " + fmtd(t27) + " dBFS");
+        e.HandleMidiCC(27, 1);
+        e.Flush(nullptr);
+        R.render(1);
         e.HandleMidiCC(27, was ? 1 : 0);
         if (t7 == 0) e.Model().SetValue(nT7, 0);
         e.Flush(nullptr);
