@@ -65,7 +65,7 @@ scratch folder. Branch from `release/2026-12-11`, merge back at the end (merge o
    "By speaker" groups. Dragging an amp onto AMPLIFIER (or the amp box on the display), double-click or right-click "Use"
    swaps only the amp (stomps, cabinet, EQ, effects stay; unsaved rig); cabinets the same onto CABINET. Arrow keys audition
    amps / cabinets on the current rig, like the IR list. Board: Hub "Waiting for approval", KernAmpDocked (6 questions).
-4. Tests: `rack_ui_test` drop-target hit tests, a library test for the amp / cab gathering and de-duplication (no firmware);; UI test driver steps for each drop (`drag` from a library row to a rack
+4. Tests: `rack_ui_test` drop-target hit tests, a library test for the amp / cab gathering and de-duplication (no firmware); UI test driver steps for each drop (`drag` from a library row to a rack
    point) with dumps; install on the M1; update the owner checklist in docs/CHECKLIST.md.
    Build what the board's answers approve; anything answered no is left out.
 
