@@ -98,10 +98,13 @@ scratch folder. Branch from `release/2026-12-11`, merge back at the end (merge o
 7. Tests and delivery as D2: rack_ui_test / library tests for the new logic (no firmware), UI driver steps with dumps,
    identity gate unchanged, install on the M1, hand-off line, items added to docs/CHECKLIST.md.
 
-## Later rounds
-Windows build and test, then Linux (iPlug2 Linux branch time-boxed first), then maintenance (firmware version table,
-dsp56300 resync, firmware-free regression test). Contribution PR 4 (click menus and approved UI) after the owner's
-hand check.
+## Later work (owner decisions 2026-12-12 6:18 AM)
+- KernAmp's heavy runs stay on the M1 (only it has the firmware); this is accepted, no POLICY line needed for it.
+- Handed to anyone who wants them, in `docs/HELP_WANTED.md`: Windows build and test, the Linux version, maintenance
+  (firmware version table, dsp56300 resync, firmware-free regression test), the rig-change CPU spike at 32-frame buffers
+  (also reported upstream on HYP0x08/KernAmp #3), and the comparison with a real Kemper (we are not doing it).
+- v0.2.0 published from this branch (owner 6:18 AM). Contribution PR 4 (click menus and approved UI) after the owner's
+  hand check.
 
 ## Hand-off (each round appends one line: date, round, done, branch tip, open items)
 - 2026-12-11, round A (Opus), 1:26-2:55 PM ET. Done: (1) latency reported to the host: 193 frames at 44.1 kHz, 129 in Live
