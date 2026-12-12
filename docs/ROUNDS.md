@@ -50,6 +50,17 @@ Right-click menus for Morph, effect buttons I-IIII (left click), SYSTEM / QUICK 
 hover tooltips; IR crossfade on switching and IR audition; undo for rig changes; rig drag between folders tested on a
 scratch folder. Branch from `release/2026-12-11`, merge back at the end (merge origin first: rounds A-C may have landed).
 
+## Round D2 (Sonnet), after D: Rig Manager docked under the rack, drag and drop onto the rack (owner, 2026-12-12 4:03 AM ET)
+1. Docked library: the Rig Manager view below the rack panel in the same window (toggle: overlay / docked / hidden, saved
+   in config.json); the window grows in height (host resize, `ConstrainEditorResize` without the fixed 1400:440 ratio
+   when docked); the rack keeps its look and scale.
+2. Drag from the library onto the rack: a rig onto the LCD rig name or BROWSE = load it; a rig onto the AMP key or the
+   amp box in the LCD chain = use its amp only; onto CABINET = its cabinet only (`UseRigPart`); an IR (library list or
+   Finder .wav) onto CABINET or the cab box = load the IR (in place, never copied); a rig onto a PERFORM slot = store it
+   there. Drop targets light up while dragging; a drop on anything else does nothing.
+3. Tests: `rack_ui_test` drop-target hit tests; UI test driver steps for each drop (`drag` from a library row to a rack
+   point) with dumps; install on the M1; update the owner checklist in docs/CHECKLIST.md.
+
 ## Later rounds
 Windows build and test, then Linux (iPlug2 Linux branch time-boxed first), then maintenance (firmware version table,
 dsp56300 resync, firmware-free regression test). Contribution PR 4 (click menus and approved UI) after the owner's
