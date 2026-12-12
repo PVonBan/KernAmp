@@ -58,8 +58,16 @@ scratch folder. Branch from `release/2026-12-11`, merge back at the end (merge o
    amp box in the LCD chain = use its amp only; onto CABINET = its cabinet only (`UseRigPart`); an IR (library list or
    Finder .wav) onto CABINET or the cab box = load the IR (in place, never copied); a rig onto a PERFORM slot = store it
    there. Drop targets light up while dragging; a drop on anything else does nothing.
-3. Tests: `rack_ui_test` drop-target hit tests; UI test driver steps for each drop (`drag` from a library row to a rack
+3. Library sections (owner, 4:17 AM): Rigs / Amplifiers / Cabinets / Impulse Responses in the left tree. Amplifiers and
+   Cabinets are gathered from the rigs in all library folders (the amp part and the cab part of each rig, as `ComposeRig`
+   splits them), one entry per distinct profile (same blob = one entry, "Used in: n rigs"); columns name / manufacturer /
+   model / gain / used in / profiled by from the rig strings; filters Clean / Crunch / High Gain / Bass; "By manufacturer" /
+   "By speaker" groups. Dragging an amp onto AMPLIFIER (or the amp box on the display), double-click or right-click "Use"
+   swaps only the amp (stomps, cabinet, EQ, effects stay; unsaved rig); cabinets the same onto CABINET. Arrow keys audition
+   amps / cabinets on the current rig, like the IR list. Board: Hub "Waiting for approval", KernAmpDocked (6 questions).
+4. Tests: `rack_ui_test` drop-target hit tests, a library test for the amp / cab gathering and de-duplication (no firmware);; UI test driver steps for each drop (`drag` from a library row to a rack
    point) with dumps; install on the M1; update the owner checklist in docs/CHECKLIST.md.
+   Build what the board's answers approve; anything answered no is left out.
 
 ## Later rounds
 Windows build and test, then Linux (iPlug2 Linux branch time-boxed first), then maintenance (firmware version table,
