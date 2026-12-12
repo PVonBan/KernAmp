@@ -286,7 +286,7 @@ target_include_directories(rack_ui_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(rack_ui_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 
 # part_library_test (round D2): the Amplifiers / Cabinets sections' gathering (panel/PartLibrary, RigPartDigest), no firmware, no iPlug2
-add_executable(part_library_test tests/part_library_test.cpp panel/Kipr.cpp panel/FirmwareUi.cpp panel/PartLibrary.cpp panel/RigLibrary.cpp)
+add_executable(part_library_test tests/part_library_test.cpp panel/Kipr.cpp panel/FirmwareUi.cpp panel/ArmDisplay.cpp panel/PartLibrary.cpp panel/RigLibrary.cpp)
 target_include_directories(part_library_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(part_library_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 
