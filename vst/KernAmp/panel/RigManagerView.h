@@ -96,6 +96,8 @@ class RigManagerView : public iplug::igraphics::IControl {
   RigManagerView(const iplug::igraphics::IRECT& bounds, RackEngine& engine, std::function<void()> onClose,
                  std::function<std::string()> getLocations = {}, std::function<void(const std::string&)> setLocations = {});
 
+  // Round D3: every distinct amp (or cabinet) of the library folders, sorted, for the Signal Chain tab.
+  std::vector<PartEntry> PartCatalog(bool amp);
   void SetHost(LibraryHost host) { m_host = std::move(host); }
   void OnDrop(const char* str) override { handleDropped({str}); }
   void OnDropMultiple(const std::vector<const char*>& paths) override { handleDropped(paths); }
@@ -180,6 +182,7 @@ class RigManagerView : public iplug::igraphics::IControl {
   std::map<std::string, size_t> m_partAt;                    // row path -> index into m_parts
   std::chrono::steady_clock::time_point m_lastClickAt{};
   int m_lastClickRow = -2;
+  std::vector<PartEntry> partCatalog(bool amp);
   void gatherParts();                                        // rescans every rig folder of the tree
   void refreshParts();                                       // filter + group + search -> m_partRows
   void selectSection(int section, const std::string& group);

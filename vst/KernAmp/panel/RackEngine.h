@@ -236,6 +236,34 @@ class RackEngine {
   bool Copy();
   bool Paste();
   bool CanPaste() const;
+  // Round D3 (2026-12-12): the same for a module chosen by the Signal Chain tab (without opening its page on the LCD)
+  bool CopyModule(Module m);
+  bool PasteModule(Module m);
+  bool CanPasteModule(Module m) const;
+  // An effect's settings as a preset / back: the slot's type and its unit's values as (offset in the unit, value), without the type
+  // itself and the on / off switch. ApplyEffect sets the type (new effect = its defaults first), then the values: one undo step, or a
+  // plain change (undoable = false: a try, see TrySlot*). False when the slot cannot take the type.
+  bool CaptureEffect(Module m, int& type, std::vector<std::pair<int, int>>& values) const;
+  bool ApplyEffect(Module m, int type, const std::vector<std::pair<int, int>>& values, bool undoable);
+  // Try, keep, back on a slot (the browser's click / arrow keys, Enter, Esc): TrySlotBegin remembers the slot as it is, TrySlotApply
+  // plays a type (+ preset values) without an undo step, TrySlotCancel puts the slot back (edits as they were), TrySlotKeep puts it
+  // back and applies the chosen one as ONE undo step. Only one try at a time.
+  bool TrySlotBegin(Module m);
+  bool TrySlotApply(int type, const std::vector<std::pair<int, int>>& values);
+  void TrySlotCancel();
+  bool TrySlotKeep(int type, const std::vector<std::pair<int, int>>& values);
+  bool TrySlotActive() const { return m_trySlot.active; }
+  Module TrySlotModule() const { return m_trySlot.module; }
+  // The same for the amp / the cabinet from a rig (UseRigPart): the rig is remembered (path, its edits, the bytes of an unsaved swap),
+  // each try swaps the part on the remembered rig, Esc loads the remembered rig back, Enter keeps what is playing (one rig change on
+  // the undo list of rigs).
+  bool PartTryBegin();
+  bool PartTryUse(const std::string& srcPath, bool amp);
+  void PartTryCancel();
+  void PartTryKeep();
+  bool PartTryActive() const { return m_partTry.active; }
+  // The loaded rig with its edits written into a new file <dir>/<name>.kipr (never over a file); the loaded rig stays as it is.
+  bool SaveRigCopy(const std::string& dir, const std::string& name, std::string* written = nullptr);
   void ToggleLock();
   bool IsLocked(Module m) const { return m_lock.count(m) != 0; }
   // Mode knob: 0 off, 1 tuner, 2 browser, 3 performance, 4 profiling. Tuner selects the DSP's tuner
@@ -260,6 +288,8 @@ class RackEngine {
   // with those edits written back (as edits, so STORE still has them); RigForward(n) goes the other way. A new change
   // clears the forward list. Preview rigs (Use as Amp / Cabinet compositions) are not remembered (the bytes are gone).
   struct RigStep { std::string path, name; std::map<int, int> edits; };
+  struct { bool active = false; Module module = Module::Count; std::vector<PanelModel::SlotState> state; } m_trySlot;
+  struct { bool active = false; RigStep step; std::vector<uint8_t> previewBytes; size_t backCount = 0; } m_partTry;
   size_t RigBackCount() const { return m_rigBack.size(); }
   size_t RigForwardCount() const { return m_rigFwd.size(); }
   std::vector<std::string> RigBackNames(size_t max) const;      // most recent first
@@ -298,6 +328,7 @@ class RackEngine {
   // The LCD shows a turned knob's value for a moment (LcdState::popup); HandleKnob does it for the knobs
   // it owns, the plugin for GAIN / VOLUME. FormatValue: the parameter's value the way the device shows it.
   void ShowKnobValue(const std::string& label, const std::string& value);
+  const std::string& LastKnob() const { return m_lastKnob; }   // round D3: the bar's readout ("Drive 5.0")
   // MIDI from a floorboard, UI thread (the plug-in hands the audio thread's messages over). The device's CC map
   // (KEMPER PROFILER MIDI Parameter Documentation 14.2, "MIDI Commands"): module switches 16-29, TAP 30, rotary speed /
   // delay infinity / freeze 33-35, performance and rig selection 47-54, Panorama 10, Delay / Reverb Mix and Feedback /
@@ -425,6 +456,7 @@ class RackEngine {
   bool m_haveRig = false;
   std::vector<uint8_t> m_stream;    // what warm() feeds the engine; written only while no warm thread runs
   PanelModel m_panel;
+  std::string m_lastKnob;
   std::string m_error;
 
   std::unique_ptr<KemperCore> m_core;

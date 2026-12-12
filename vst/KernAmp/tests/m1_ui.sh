@@ -51,7 +51,7 @@ cp "$W/config.before.json" "$CFG" && echo "owner config.json restored"
 echo "--- app.log"; head -20 ui/app.log
 echo "--- dumps"
 ls ui | head -60
-for f in ui/d*.txt ui/e*.txt; do echo "## $f"; grep -E "^(window|lib\.|tooltip|menu|ir\.|rig\.back|morph|rm\.note|rm\.rows|rig |status|error|lcd.home|lcd.title|latency|dspthread|audio\.)|^\[|^  " "$f" | head -24; done 2>/dev/null | head -700
+for f in ui/d*.txt ui/e*.txt ui/f*.txt; do echo "## $f"; grep -E "^(window|lib\.|tooltip|menu|ir\.|rig\.back|morph|rm\.note|rm\.rows|rig |status|error|lcd.home|lcd.title|dock|bar\.|chain:|chip |control |latency|dspthread|audio\.)|^\[|^  " "$f" | head -24; done 2>/dev/null | head -700
 for f in ui/rmdrag.txt ui/pick.txt ui/dropdrag.txt ui/dropwav.txt; do [ -f $f ] && { echo "## $f"; cat $f; }; done
 if [ "$INSTALL" = yes ]; then
   for p in "$APP:$HOME/Applications/KernAmp.app" "$V3:$HOME/Library/Audio/Plug-Ins/VST3/KernAmp.vst3"; do

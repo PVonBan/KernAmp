@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Zamphenom and KernAmp contributors. GPLv3 or later (see LICENSE).
 #include "PanelModel.h"
 
+#include <set>
+
 #include <chrono>
 
 #include <algorithm>
@@ -335,14 +337,17 @@ bool PanelModel::StepType(int dir, const std::vector<std::pair<int, std::string>
   return SetSlotType(m_open, t);
 }
 
-bool PanelModel::SetSlotType(Module m, int t) {
+bool PanelModel::SetSlotType(Module m, int t) { return SetSlotTypeEx(m, t, nullptr, true); }
+
+bool PanelModel::SetSlotTypeEx(Module m, int t, const std::vector<std::pair<int, int>>* extra, bool undoable) {
   const int slot = StompSlot(m);
   if (!m_fw || !slot) return false;
   const int nType = m_fw->nrpnFor(stompPath(slot, "Type"));
   if (nType < 0) return false;
   const int cur = Value(nType, 0);
-  m_group = m_groupNext++;
-  SetValue(nType, t);
+  if (undoable) m_group = m_groupNext++;
+  auto put = [&](int n, int v) { if (undoable) SetValue(n, v); else apply(n, v, false); };
+  put(nType, t);
   // the new effect starts from its default settings (the firmware's declared defaults)
   const int nOn = m_fw->nrpnFor(stompPath(slot, "[EnableParam]"));
   if (const auto* names = m_fw->unitParams(nType))
@@ -350,13 +355,75 @@ bool PanelModel::SetSlotType(Module m, int t) {
       const int n = nType + (int)k;
       if (n == nOn) continue;
       const ParamFormat* f = m_fw->paramFormat(stompPath(slot, (*names)[k].c_str()));
-      if (f && f->def >= 0) SetValue(n, f->def);
+      if (f && f->def >= 0) put(n, f->def);
     }
-  if (cur == 0 && t != 0 && nOn >= 0) SetValue(nOn, 1);   // a new effect in an empty slot starts switched on
+  if (extra)
+    for (const auto& nv : *extra)
+      if (nv.first != nType && nv.first != nOn) put(nv.first, nv.second);
+  if (cur == 0 && t != 0 && nOn >= 0) put(nOn, 1);   // a new effect in an empty slot starts switched on
   m_group = 0;
   if (m == m_open) m_page = 0;
   Rebuild();
   return true;
+}
+
+int PanelModel::EnableNrpn(Module m) const {
+  if (!m_fw) return -1;
+  const int slot = StompSlot(m);
+  if (slot) return TypeOf(m) ? m_fw->nrpnFor(stompPath(slot, "[EnableParam]")) : -1;
+  if (m == Module::Amp) return m_fw->nrpnFor("Stack/Amp/[EnableParam]");
+  if (m == Module::Eq) return m_fw->nrpnFor("Stack/Tonestack/[EnableParam]");
+  if (m == Module::Cab) return m_fw->nrpnFor("Stack/Cabinet/[EnableParam]");
+  return -1;
+}
+
+std::vector<PanelModel::SlotState> PanelModel::SlotSnapshot(Module m) const {
+  std::vector<SlotState> out;
+  for (int n : ModuleUnit(m)) out.push_back({n, Value(n, 0), m_edited.count(n) != 0});
+  return out;
+}
+
+void PanelModel::RestoreSlot(const std::vector<SlotState>& s) {
+  for (const auto& st : s) {
+    if (Value(st.nrpn, -1) != st.value) { m_values[st.nrpn] = st.value; m_pending.emplace_back(st.nrpn, st.value); }
+    if (st.edited) m_edited[st.nrpn] = st.value;
+    else m_edited.erase(st.nrpn);
+  }
+  Rebuild();
+}
+
+std::vector<PanelModel::SlotControl> PanelModel::SlotControls(Module m) {
+  std::vector<SlotControl> out;
+  if (!m_fw) return out;
+  const Module save = m_open;
+  m_open = m;
+  std::vector<const ViewItem*> knobs, buttons;
+  int pages = 1;
+  CollectPage(knobs, buttons, pages);
+  m_open = save;
+  const int slot = StompSlot(m);
+  const int nOn = EnableNrpn(m);
+  std::set<int> seen;
+  auto add = [&](const ViewItem* it, bool knob) {
+    const std::string path = SlotPath(it->param, slot);
+    const int n = m_fw->nrpnFor(path);
+    if (n < 0 || n == nOn || !seen.insert(n).second) return;
+    if (path.find("[EnableParam]") != std::string::npos) return;
+    SlotControl c;
+    c.nrpn = n;
+    c.path = path;
+    c.label = !it->text.empty() ? it->text : path.substr(path.rfind('/') + 1);
+    c.knob = knob;
+    c.toggle = !knob && it->kind == "togglebutton";
+    if (const ParamFormat* f = m_fw->paramFormat(path)) {
+      c.minV = f->min; c.maxV = f->max; c.center = f->center; c.def = f->def; c.list = f->list;
+    }
+    if (c.toggle) { c.minV = 0; c.maxV = 1; c.center = 0; }
+    out.push_back(std::move(c));
+  };
+  for (const auto* it : knobs) add(it, true);
+  for (const auto* it : buttons) add(it, false);
+  return out;
 }
 
 bool PanelModel::ModuleHasSwitch(Module m) const {

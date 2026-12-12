@@ -1177,14 +1177,23 @@ const PartEntry* RigManagerView::PartRow(int row) const {
 // Every rig of every library folder (the tree's rig folders, each file once) contributes its amp part or its cabinet part; one
 // entry per distinct profile (RigPartDigest), "Used in" counts the rigs that carry it.
 void RigManagerView::gatherParts() {
+  m_parts = partCatalog(m_partMode != 2);
+}
+
+// Round D3 (2026-12-12): the same catalogue for the Signal Chain tab's Amplifiers / Cabinets lists, whatever the library section shows.
+std::vector<PartEntry> RigManagerView::PartCatalog(bool amp) {
+  if (m_tree.empty()) rebuildTree();
+  return partCatalog(amp);
+}
+
+std::vector<PartEntry> RigManagerView::partCatalog(bool amp) {
   std::vector<std::string> rigs;
   std::set<std::string> seen;
   for (const auto& nd : m_tree)
     if (!nd.path.empty() && !nd.ir && nd.section == 0)
       for (auto& p : ListRigFiles(nd.path))
         if (seen.insert(p).second) rigs.push_back(std::move(p));
-  const bool amp = m_partMode != 2;
-  m_parts = GatherParts(rigs, amp, [&](const std::string& path, PartFields& f) {
+  std::vector<PartEntry> parts = GatherParts(rigs, amp, [&](const std::string& path, PartFields& f) {
     const auto& r = m_engine.Info(path);
     auto str = [&](int id) { const auto it = r.str.find(id); return it == r.str.end() ? std::string() : it->second; };
     f.digest = amp ? r.ampDigest : r.cabDigest;
@@ -1197,7 +1206,8 @@ void RigManagerView::gatherParts() {
     f.category = r.category;
     return true;
   });
-  SortParts(m_parts);
+  SortParts(parts);
+  return parts;
 }
 
 void RigManagerView::refreshParts() {
