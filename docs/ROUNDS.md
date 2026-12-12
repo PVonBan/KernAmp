@@ -68,6 +68,11 @@ scratch folder. Branch from `release/2026-12-11`, merge back at the end (merge o
 4. Tests: `rack_ui_test` drop-target hit tests, a library test for the amp / cab gathering and de-duplication (no firmware); UI test driver steps for each drop (`drag` from a library row to a rack
    point) with dumps; install on the M1; update the owner checklist in docs/CHECKLIST.md.
    Build what the board's answers approve; anything answered no is left out.
+   Owner answers 2026-12-12 4:18 AM: (1) docked library with the Overlay / Docked / Hidden switch: yes; (2) Docked is the
+   default for new instances: yes; (3) the drop targets in item 2: yes; (4) an IR dropped on AMPLIFIER (or the amp box)
+   loads as the cabinet IR, the same as on CABINET ("probably dragged to the wrong spot by mistake"). Questions 5 (the
+   Amplifiers / Cabinets sections, item 3) and 6 (arrow keys audition amps / cabinets) still open: check the board's title
+   before building item 3; if still open, build items 1, 2 and 4 and leave item 3 for the next round.
 
 ## Later rounds
 Windows build and test, then Linux (iPlug2 Linux branch time-boxed first), then maintenance (firmware version table,
