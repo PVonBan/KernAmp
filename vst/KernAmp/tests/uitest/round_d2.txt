@@ -44,13 +44,13 @@ dump e15_nowhere
 section 1
 wait 800
 dump e20_amps
-section 1 By manufacturer
+section 1 3rd Powder
 wait 400
 dump e21_amps_by_maker
 section 2
 wait 800
 dump e22_cabs
-section 2 By speaker
+section 2 (unknown)
 wait 400
 dump e23_cabs_by_speaker
 section 1
