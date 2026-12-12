@@ -19,6 +19,7 @@
 #include "panel/ClickMenus.h"
 #include "panel/Kipr.h"
 #include "panel/RackEngine.h"
+#include "panel/ChainModel.h"
 #include "panel/RigLibrary.h"
 
 #include <dirent.h>
@@ -2084,6 +2085,106 @@ int main(int argc, char** argv) {
       }
       const auto hist = BuildRigHistoryItems(e);
       check(!hist.empty() && FindMenuItem(hist, "Back to") != nullptr, "rig history items for the UNDO menu");
+    }
+  }
+
+
+  // ---- round D3 (2026-12-12): the Signal Chain tab's engine side -- slot controls, try / keep / back, effect presets, part try
+  {
+    printf("== round D3: slot controls, try / keep / back, effect presets, amp / cabinet try\n");
+    auto settle3 = [&](int sec) { for (int i = 0; i < sec; ++i) { R.render(1); e.Idle(100000); } };
+    PanelModel& pm = e.Model();
+    int t1 = 0, t2 = 0;
+    if (const auto* all = e.Firmware().listEntries("ClassicTypes"))
+      for (const auto& ty : *all)
+        if (ty.first && RackEngine::SlotAccepts(Module::StompA, ty.first)) { if (!t1) t1 = ty.first; else { t2 = ty.first; break; } }
+    check(t1 && t2, "two effect types in the firmware's list");
+    if (t1 && t2) {
+      pm.SetSlotType(Module::StompA, t1);
+      settle3(1);
+      const auto ctl = pm.SlotControls(Module::StompA);
+      bool sane = !ctl.empty();
+      for (const auto& c : ctl) if (c.nrpn < 0 || c.maxV < c.minV || c.label.empty()) sane = false;
+      check(sane, "slot controls: an effect in slot A lists its parameters (nrpn, label, range)", std::to_string(ctl.size()) + " controls");
+      check(pm.EnableNrpn(Module::StompA) >= 0 && pm.ModuleHasSwitch(Module::StompA), "slot A has its own on / off switch");
+      // try, then back: nothing changes, no undo step
+      const auto before = pm.SlotSnapshot(Module::StompA);
+      const size_t undo0 = pm.UndoHistory(500).size();
+      check(e.TrySlotBegin(Module::StompA) && e.TrySlotApply(t2, {}), "try: begin and apply another type");
+      check(pm.SlotType(Module::StompA) == t2 && pm.UndoHistory(500).size() == undo0, "try: the slot plays the tried type, no undo step");
+      e.TrySlotCancel();
+      const auto after = pm.SlotSnapshot(Module::StompA);
+      bool same = before.size() == after.size();
+      for (size_t i = 0; same && i < before.size(); ++i) same = before[i].nrpn == after[i].nrpn && before[i].value == after[i].value && before[i].edited == after[i].edited;
+      check(pm.SlotType(Module::StompA) == t1 && same, "back: the type, every value and every edited flag are as they were");
+      // keep: one undo step
+      check(e.TrySlotBegin(Module::StompA) && e.TrySlotApply(t2, {}) && e.TrySlotKeep(t2, {}) && pm.SlotType(Module::StompA) == t2, "keep: the tried type stays");
+      check(pm.UndoHistory(500).size() == undo0 + 1, "keep: exactly one undo step", std::to_string(pm.UndoHistory(500).size() - undo0) + " steps");
+      pm.Undo();
+      check(pm.SlotType(Module::StompA) == t1, "keep: one UNDO puts the old type back");
+      // capture and apply: a preset round trip; a changed value comes back
+      int ty = 0;
+      std::vector<std::pair<int, int>> vals;
+      check(e.CaptureEffect(Module::StompA, ty, vals) && ty == t1 && !vals.empty(), "preset: captured (type + values by offset in the unit)");
+      const auto ctl1 = pm.SlotControls(Module::StompA);
+      if (!ctl1.empty()) {
+        const auto& c0 = ctl1[0];
+        const int v0 = pm.Value(c0.nrpn, 0), other = v0 == c0.minV ? c0.maxV : c0.minV;
+        pm.SetValue(c0.nrpn, other);
+        check(pm.Value(c0.nrpn, 0) == other, "editor: a control's value is set through the model");
+        check(e.ApplyEffect(Module::StompA, ty, vals, true) && pm.Value(c0.nrpn, 0) == v0, "preset: applying it brings the captured value back", std::to_string(v0));
+      }
+      // a preset file survives write and read
+      EffectPreset p; p.name = "e2e preset"; p.type = ty; p.values = vals;
+      const std::string dir = "/tmp/kernamp_e2e_presets";
+      const std::string f = SaveEffectPreset(dir, p);
+      EffectPreset q;
+      std::ifstream in(f);
+      std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      check(!f.empty() && ParseEffectPreset(text, q) && q.type == ty && q.values == vals, "preset file: written and read back equal");
+      DeleteEffectPreset(f);
+      // the DLY slot refuses a non-delay type; swapping two slots keeps both effects
+      check(!e.ApplyEffect(Module::Delay, t1, {}, true) || RackEngine::SlotAccepts(Module::Delay, t1), "DLY takes only its own types");
+      pm.SetSlotType(Module::StompB, t2);
+      const int ta = pm.SlotType(Module::StompA), tb = pm.SlotType(Module::StompB);
+      check(e.MoveEffect(Module::StompA, Module::StompB) && pm.SlotType(Module::StompA) == tb && pm.SlotType(Module::StompB) == ta, "swap: chip onto chip exchanges the two effects");
+      pm.Undo();
+      check(pm.SlotType(Module::StompA) == ta && pm.SlotType(Module::StompB) == tb, "swap: one UNDO puts both back");
+      // copy and paste between two slots
+      check(e.CopyModule(Module::StompA) && e.CanPasteModule(Module::StompB), "copy / paste: a copied slot can be pasted into another");
+      // empty a slot: one undo step
+      const size_t u1 = pm.UndoHistory(500).size();
+      check(pm.SetSlotType(Module::StompB, 0) && pm.SlotType(Module::StompB) == 0 && pm.UndoHistory(500).size() == u1 + 1, "drag out: the slot is empty, one undo step");
+      pm.Undo();
+      check(pm.SlotType(Module::StompB) == tb, "drag out: UNDO brings the effect back");
+    }
+    // amp / cabinet try from another rig of the folder, then back
+    {
+      const auto rigs = e.BrowseList();
+      std::string other;
+      const auto& cur = e.Info(e.Settings().rigPath);
+      for (const auto& p : rigs) { const auto& i = e.Info(p); if (!i.ampDigest.empty() && i.ampDigest != cur.ampDigest && !i.cabDigest.empty() && i.cabDigest != cur.cabDigest) { other = p; break; } }
+      if (other.empty()) printf("  [info] no rig with another amp and cabinet next to the rig: part try not tested\n");
+      else {
+        const std::string rig0 = e.Settings().rigPath;
+        const size_t back0 = (size_t)e.RigBackCount();
+        check(e.PartTryBegin() && e.PartTryUse(other, true), "amp try: an amp of another rig plays");
+        settle3(1);
+        check(e.Info(e.Settings().rigPath).ampDigest != cur.ampDigest || e.Settings().rigPath != rig0, "amp try: the rig is now an unsaved swap");
+        e.PartTryCancel();
+        settle3(1);
+        check(e.Settings().rigPath == rig0 && (size_t)e.RigBackCount() == back0, "amp back: the rig and the back list are as they were");
+        check(e.PartTryBegin() && e.PartTryUse(other, false), "cabinet try: a cabinet of another rig plays");
+        e.PartTryKeep();
+        settle3(1);
+        check(!e.PartTryActive() && (size_t)e.RigBackCount() == back0 + 1, "cabinet keep: one step back in the rig history", std::to_string((size_t)e.RigBackCount()) + " vs " + std::to_string(back0));
+        e.RigBack(1);
+        settle3(1);
+        check(e.Settings().rigPath == rig0, "cabinet keep: back goes to the rig as it was");
+        std::string written;
+        check(e.SaveRigCopy("/tmp/kernamp_e2e_saved", "e2e amp copy", &written) && !written.empty(), "save amp / cab: the current rig written as a new file", written);
+        if (!written.empty()) std::remove(written.c_str());
+      }
     }
   }
 

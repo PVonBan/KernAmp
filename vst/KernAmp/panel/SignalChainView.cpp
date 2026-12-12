@@ -455,7 +455,7 @@ void SignalChainView::resetSlot() {
   const int loadedType = ChainIsEffectSlot(m_sel) ? m.LoadedValue(unit[0], -1) : -1;
   if (ChainIsEffectSlot(m_sel) && loadedType >= 0 && loadedType != m.SlotType(mod)) {
     std::vector<std::pair<int, int>> nv;
-    for (size_t i = 1; i < unit.size(); ++i) { const int lv = m.LoadedValue(unit[i], -1); if (lv >= 0) nv.emplace_back(unit[i], lv); }
+    for (size_t i = 1; i < unit.size(); ++i) { const int lv = m.LoadedValue(unit[i], -1); if (lv >= 0) nv.emplace_back((int)i, lv); }   // (offset in the unit, value)
     m_engine.ApplyEffect(mod, loadedType, nv, true);
   } else {
     m.ApplyValues(vals, true);

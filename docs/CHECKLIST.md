@@ -16,8 +16,17 @@ Tick each; note anything that fails with what you clicked. Rounds add their item
 - [ ] Knob right-click: Reset to the rig's value, Enter value... (type "3.5" on a soft knob, "-6 dB" on a volume).
 - [ ] A/B compare: the sound goes back to the stored rig, the LCD edit mark clears; any edit ends the compare and keeps your changes.
 
+## Round D3: the dock's bar, tabs and the Signal Chain tab (2026-12-12, to hand-check)
+- [ ] New instance: under the rack a bar (fold, undo / redo | previous / rig name / next, favourite, library | A/B, readout, OUT, Save, menu, zoom, bypass) and the tabs Library | Signal Chain with Overlay / Docked / Hidden at the right. The Size... button in the bottom bar is gone; the zoom menu in the bar sets 75 to 200 % and Auto.
+- [ ] Docked: window 1400 x 906; overlay or hidden: 1400 x 506. Fold hides the content and brings it back in the mode it had; the choice and the tab stay after closing and reopening.
+- [ ] Signal Chain: the strip shows Stomps A-D (blue), AMP / EQ / CAB (warm), X / MOD / DLY / REV (green) with arrows; chips show type colour, slot name, on / off switch; empty slots show "+ Add". Selected chip: accent outline and a pointer to the editor.
+- [ ] Left column follows the chip: effects (categories, search), Amplifiers, Cabinets. Click or Up / Down tries it on this rig, Enter keeps (one UNDO step), Esc goes back to what it was. Drag a row onto a chip (DLY / REV take only their types); drag a chip out empties it; chip onto chip swaps.
+- [ ] Editor: all parameters of the slot on one page; double-click a knob resets it, right-click types a value. Effect header: type menu, On, Copy, Paste, Reset to rig, Save preset... (listed in the browser afterwards). Amp header: AMP IN THIS RIG, On, Reset, Save amp..., menu. Cab header: Kemper cabinet / IR file, CAB IN THIS RIG, Volume, High / Low Shift, Character, Pure Cabinet, drop a .wav for an IR.
+- [ ] Rack stomp keys (and Edit... in menus) select the slot in the Signal Chain tab when the dock is open.
+- [ ] Bypass in the bar: plays the dry input with a short crossfade; it shows in the host as an automatable parameter. Try it in Studio One.
+
 ## Round D2: docked library, drop on the rack, Amplifiers / Cabinets (2026-12-12, to hand-check)
-- [ ] New instance: the Rig Manager sits under the rack in the same window (window 1400 x 840 at 100 %). Status-bar menu "Library: docked / overlay / hidden" and the Rig Manager button switch; the choice stays after closing and reopening.
+- [ ] New instance: the Rig Manager sits under the rack in the same window (window 1400 x 906 at 100 % since round D3). Status-bar menu "Library: docked / overlay / hidden" and the Rig Manager button switch; the choice stays after closing and reopening.
 - [ ] Docked: resize the window by the corner: the whole thing (rack + library) scales together; the rack looks as before.
 - [ ] Drag a rig from the list: while dragging, the targets that take it light up (orange): LCD rig name, BROWSE, AMPLIFIER, the amp box in the LCD chain, CABINET, and the five PERFORM slots in Perform mode. Drop on the rig name or BROWSE: the rig loads. On AMPLIFIER or the chain amp box: its amp only. On CABINET: its cabinet only (an IR in use is switched off). On a PERFORM slot: stored there (one Trash copy of the old performance). Drop anywhere else: nothing happens.
 - [ ] Drag an IR from the IR list, and a .wav from Finder, onto CABINET: "cabinet: <name> (Kemper cabinet off)", the Finder file is not copied. The same onto AMPLIFIER or the chain amp box does the same.
