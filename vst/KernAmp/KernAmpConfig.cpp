@@ -190,6 +190,8 @@ bool LoadConfig(Config& cfg)
     if (found) cfg.irLocations = v;
     v = FindStringField(json, "libraryColumns", found);
     if (found) cfg.libraryColumns = v;
+    v = FindStringField(json, "libraryView", found);
+    if (found && (v == "docked" || v == "overlay" || v == "hidden")) cfg.libraryView = v;
     v = FindStringField(json, "irSelected", found);
     if (found) cfg.irSelected = v;
     return true;
@@ -217,6 +219,7 @@ bool SaveConfig(const Config& cfg)
       << "  \"rigLocations\": \"" << JsonEscape(cfg.rigLocations) << "\",\n"
       << "  \"irLocations\": \"" << JsonEscape(cfg.irLocations) << "\",\n"
       << "  \"libraryColumns\": \"" << JsonEscape(cfg.libraryColumns) << "\",\n"
+      << "  \"libraryView\": \"" << JsonEscape(cfg.libraryView) << "\",\n"
       << "  \"irSelected\": \"" << JsonEscape(cfg.irSelected) << "\"\n"
       << "}\n";
     return f.good();

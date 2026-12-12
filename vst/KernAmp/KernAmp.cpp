@@ -202,7 +202,7 @@ KernAmp::KernAmp(const InstanceInfo& info)
 
 #if IPLUG_EDITOR
   mMakeGraphicsFunc = [&]() {
-    return MakeGraphics(*this, PLUG_WIDTH, PLUG_HEIGHT, PLUG_FPS, UiScale());
+    return MakeGraphics(*this, PLUG_WIDTH, (int)DesignHeight(), PLUG_FPS, UiScale());
   };
 
   mLayoutFunc = [&](IGraphics* pGraphics) {
@@ -213,13 +213,15 @@ KernAmp::KernAmp(const InstanceInfo& info)
     if (!pGraphics->LoadFont("Roboto-Regular", ROBOTO_FN))
       pGraphics->LoadFont("Roboto-Regular", const_cast<unsigned char*>(kUiFontData), kUiFontSize);
     const IRECT b = pGraphics->GetBounds();
+    // the rack and its bottom bar are laid out in PLUG_WIDTH x PLUG_HEIGHT; the docked library (round D2) lies below that
+    const IRECT rackB(b.L, b.T, b.R, b.T + (float)PLUG_HEIGHT);
 
     // The rack front panel: LEDs and LCD follow the panel model, which reads the user's own
     // firmware resources (fwDir) and rig -- see panel/PanelModel.h.
-    pGraphics->AttachControl(new kernamp::RackPanel(b.GetFromTop(kernamp::RackPanel::kH), this), kCtrlPanel);
+    pGraphics->AttachControl(new kernamp::RackPanel(rackB.GetFromTop(kernamp::RackPanel::kH), this), kCtrlPanel);
 
     // Bottom bar: BYOF/BYOR paths, status, and the NRPN debug sender.
-    const IRECT bar = b.GetFromBottom(b.H() - kernamp::RackPanel::kH).GetPadded(-6.f);
+    const IRECT bar = rackB.GetFromBottom(rackB.H() - kernamp::RackPanel::kH).GetPadded(-6.f);
     const IVStyle kStyle = DEFAULT_STYLE
       .WithColor(kBG, IColor(255, 34, 36, 40))
       .WithColor(kFG, IColor(255, 60, 64, 72))
@@ -292,7 +294,8 @@ KernAmp::KernAmp(const InstanceInfo& info)
 #endif
 
     // Rig manager: the rig folder as a list over the rack panel (Rig Manager button toggles it)
-    auto* rigMgr = new kernamp::RigManagerView(b.GetFromTop(kernamp::RackPanel::kH), mRack, [this]() { RedrawPanel(); },
+    mLibPrev = mConfig.libraryView == "overlay" ? "overlay" : "docked";
+    auto* rigMgr = new kernamp::RigManagerView(rackB.GetFromTop(kernamp::RackPanel::kH), mRack, [this]() { RedrawPanel(); },
       [this]() { return mConfig.rigLocations; },
       [this](const std::string& locs) { mConfig.rigLocations = locs; kernamp::SaveConfig(mConfig); });
     {
@@ -306,10 +309,25 @@ KernAmp::KernAmp(const InstanceInfo& info)
       host.auditioning = [this]() { return mIrAudition; };
       host.getColumns = [this]() { return mConfig.libraryColumns; };
       host.setColumns = [this](const std::string& v) { mConfig.libraryColumns = v; kernamp::SaveConfig(mConfig); };
+      // round D2: drags out of the library onto the rack panel, and the close button / Esc (docked: hides the library)
+      auto panelOf = [this]() -> kernamp::RackPanel* {
+        IGraphics* gr = GetUI();
+        return gr ? dynamic_cast<kernamp::RackPanel*>(gr->GetControlWithTag(kCtrlPanel)) : nullptr;
+      };
+      host.dropBegin = [panelOf](kernamp::DropKind k) { if (auto* pn = panelOf()) pn->DropBegin(k); };
+      host.dropMove = [panelOf](float px, float py) { if (auto* pn = panelOf()) pn->DropMove(px, py); };
+      host.dropCancel = [panelOf]() { if (auto* pn = panelOf()) pn->DropCancel(); };
+      host.dropEnd = [this, panelOf](float px, float py, kernamp::DropKind k, const std::string& path) -> std::string {
+        auto* pn = panelOf();
+        if (!pn) return std::string();
+        const kernamp::DropHit hit = pn->DropEnd(px, py);
+        return hit.target == kernamp::DropTarget::None ? std::string() : DropOnRack(hit, k, path);
+      };
+      host.requestHide = [this]() { SetLibraryView("hidden"); };
       rigMgr->SetHost(std::move(host));
     }
     pGraphics->AttachControl(rigMgr, kCtrlRigMgr);
-    rigMgr->Hide(true);
+    rigMgr->Hide(true);   // ApplyLibraryView below shows it docked (the default) or leaves it for the button (overlay / hidden)
     // DSP info: firmware / program / engine / registers, over the panel (DSP Info button)
     auto* dspInfo = new kernamp::DspInfoView(b.GetFromTop(kernamp::RackPanel::kH), mRack,
       [this](const std::string& model) {   // switch MK1 / MK2, or the DSP clock ("clock:real" / "clock:emulator"): stored, re-warmed
@@ -325,6 +343,7 @@ KernAmp::KernAmp(const InstanceInfo& info)
     UpdateStatusText();
     UpdateRmLinkButton();
     UpdateLiveButton();
+    ApplyLibraryView();
   };
 #endif
 }
@@ -366,7 +385,8 @@ void KernAmp::ToggleDspInfo()
   if (!g) return;
   auto* v = dynamic_cast<kernamp::DspInfoView*>(g->GetControlWithTag(kCtrlDspInfo));
   if (!v) return;
-  if (auto* rm = g->GetControlWithTag(kCtrlRigMgr)) rm->Hide(true);
+  if (mConfig.libraryView == "overlay")   // an overlay library and the DSP info share the place over the panel; a docked one does not
+    if (auto* rm = g->GetControlWithTag(kCtrlRigMgr)) rm->Hide(true);
   if (v->IsHidden()) v->Open();
   else { StopIrAudition(); v->Hide(true); }
   RedrawPanel();
@@ -378,9 +398,64 @@ void KernAmp::ToggleRigManager()
   if (!g) return;
   auto* v = dynamic_cast<kernamp::RigManagerView*>(g->GetControlWithTag(kCtrlRigMgr));
   if (!v) return;
-  if (auto* di = g->GetControlWithTag(kCtrlDspInfo)) di->Hide(true);
-  if (v->IsHidden()) v->Open();
-  else v->Hide(true);
+  // round D2: the button shows / hides the library in the mode it is in: docked (the default), overlay, or "hidden" -> back to the
+  // mode it was in before (docked unless the saved mode is overlay)
+  if (mConfig.libraryView == "hidden") SetLibraryView(mLibPrev);
+  else if (mConfig.libraryView == "docked") SetLibraryView("hidden");
+  else {
+    if (auto* di = g->GetControlWithTag(kCtrlDspInfo)) di->Hide(true);
+    if (v->IsHidden()) v->Open();
+    else v->Hide(true);
+  }
+  RedrawPanel();
+}
+
+// "Choose ... from Rig Manager...": the library is shown (never hidden by this)
+void KernAmp::ShowLibrary()
+{
+  IGraphics* g = GetUI();
+  if (!g) return;
+  auto* v = dynamic_cast<kernamp::RigManagerView*>(g->GetControlWithTag(kCtrlRigMgr));
+  if (v && v->IsHidden()) ToggleRigManager();
+}
+
+float KernAmp::DesignHeight() const
+{
+  return (float)PLUG_HEIGHT + (mConfig.libraryView == "docked" ? kLibraryDockH : 0.f);
+}
+
+// Round D2: where the library is in the window. docked: below the rack and its bottom bar, always shown, the window grows by
+// kLibraryDockH; overlay: over the rack panel, shown by the Rig Manager button; hidden: not shown. The rack keeps its place, look
+// and scale in all three (the layout width decides the scale, as before).
+void KernAmp::SetLibraryView(const std::string& mode)
+{
+  if (mode != "docked" && mode != "overlay" && mode != "hidden") return;
+  if (mode != "hidden") mLibPrev = mode;
+  if (mConfig.libraryView == mode) { ApplyLibraryView(); return; }
+  mConfig.libraryView = mode;
+  kernamp::SaveConfig(mConfig);
+  ApplyLibraryView();
+}
+
+void KernAmp::ApplyLibraryView()
+{
+  IGraphics* g = GetUI();
+  if (!g) return;
+  auto* v = dynamic_cast<kernamp::RigManagerView*>(g->GetControlWithTag(kCtrlRigMgr));
+  if (!v) return;
+  const std::string& mode = mConfig.libraryView;
+  if (mode == "docked") v->SetTargetAndDrawRECTs(IRECT(0.f, (float)PLUG_HEIGHT, (float)PLUG_WIDTH, (float)PLUG_HEIGHT + kLibraryDockH));
+  else v->SetTargetAndDrawRECTs(IRECT(0.f, 0.f, (float)PLUG_WIDTH, kernamp::RackPanel::kH));
+  if (mode == "hidden") { StopIrAudition(); v->Hide(true); }
+  else if (mode == "docked") {
+    if (v->IsHidden()) v->Open();
+    else v->SetDirty(false);
+  }
+  else if (!v->IsHidden()) v->Hide(true);   // overlay: the button brings it
+  // the window: PLUG_HEIGHT, plus the dock while docked, at the scale it has
+  const float scale = g->GetDrawScale();
+  g->Resize(PLUG_WIDTH, (int)DesignHeight(), scale);
+  if (IControl* bg = g->GetControl(0)) bg->SetTargetAndDrawRECTs(g->GetBounds());   // the panel background follows the new height
   RedrawPanel();
 }
 
@@ -635,7 +710,7 @@ float KernAmp::UiScale()
     if (f >= 0.4f && f <= 3.0f) return f;
   }
   const float kPreferred = 1.3f;
-  return kPreferred * GetScaleForScreen((int)(PLUG_WIDTH * kPreferred), (int)(PLUG_HEIGHT * kPreferred));
+  return kPreferred * GetScaleForScreen((int)(PLUG_WIDTH * kPreferred), (int)(DesignHeight() * kPreferred));
 }
 
 void KernAmp::ShowSizeMenu(IControl* caller)
@@ -657,7 +732,7 @@ void KernAmp::ShowSizeMenu(IControl* caller)
     if (i < 0 || i >= (int)(sizeof kSizes / sizeof kSizes[0])) return;
     mConfig.uiScale = kSizes[i].value;
     kernamp::SaveConfig(mConfig);
-    g->Resize(PLUG_WIDTH, PLUG_HEIGHT, UiScale());
+    g->Resize(PLUG_WIDTH, (int)DesignHeight(), UiScale());
   });
   float x, y;
   caller->GetUI()->GetMouseDownPoint(x, y);
@@ -673,8 +748,8 @@ void KernAmp::OnParentWindowResize(int width, int height)
   IGraphics* g = GetUI();
   if (!g || width <= 0 || height <= 0) return;
   const float pws = g->GetPlatformWindowScale();
-  const float s = std::min(width / (pws * PLUG_WIDTH), height / (pws * PLUG_HEIGHT));
-  g->Resize(PLUG_WIDTH, PLUG_HEIGHT, std::clamp(s, 0.4f, 2.0f), false);
+  const float s = std::min(width / (pws * PLUG_WIDTH), height / (pws * DesignHeight()));
+  g->Resize(PLUG_WIDTH, (int)DesignHeight(), std::clamp(s, 0.4f, 2.0f), false);
 }
 
 bool KernAmp::ConstrainEditorResize(int& w, int& h) const
@@ -683,7 +758,7 @@ bool KernAmp::ConstrainEditorResize(int& w, int& h) const
   const int w0 = w, h0 = h;
   const double s = std::clamp((double)w / PLUG_WIDTH, 0.4, 2.0);
   w = (int)std::lround(PLUG_WIDTH * s);
-  h = (int)std::lround(PLUG_HEIGHT * s);
+  h = (int)std::lround(DesignHeight() * s);   // round D2: the docked library makes the window taller; the width still decides the scale
   return w == w0 && h == h0;
 }
 #endif
@@ -1065,6 +1140,49 @@ void KernAmp::ChainDropped(int from, int to)
   RedrawPanel();
 }
 
+// Round D2: what a drop from the library (or a Finder .wav) does on a lit target of the rack panel (panel/DropTargets.h).
+// Returns a short note for the library's header line ("" = nothing was done).
+std::string KernAmp::DropOnRack(const kernamp::DropHit& hit, kernamp::DropKind kind, const std::string& path)
+{
+  using kernamp::DropAction;
+  auto base = [](const std::string& p) { const size_t sep = p.find_last_of("\\/"); return sep == std::string::npos ? p : p.substr(sep + 1); };
+  std::string note;
+  switch (kernamp::ActionFor(hit.target, kind))
+  {
+    case DropAction::LoadRig:
+      mRack.SelectRig(path, false);
+      note = "loaded " + mRack.Info(path).name;
+      break;
+    case DropAction::UseAmp:
+      note = mRack.UseRigPart(path, true) ? "amp from " + mRack.Info(path).name + " (unsaved)" : "no amp swap: load a rig first";
+      break;
+    case DropAction::UseCab:
+      if (mRack.UseRigPart(path, false))
+      {
+        if (!ActiveIr().empty()) SetIr("");   // the rig's cabinet is a Kemper one: it replaces an IR in use
+        note = "cabinet from " + mRack.Info(path).name + " (unsaved)";
+      }
+      else note = "no cabinet swap: load a rig first";
+      break;
+    case DropAction::LoadIrAsCab:
+    {
+      const std::string err = SetIr(path);
+      note = err.empty() ? "cabinet: " + base(path) + " (Kemper cabinet off)" : "not loaded: " + err;
+      break;
+    }
+    case DropAction::StoreSlot:
+    {
+      std::string what;
+      note = mRack.StoreFileToSlot(path, hit.slot, &what) ? "stored " + mRack.Info(path).name + " in " + what : "not stored: " + mRack.Error();
+      break;
+    }
+    default: break;
+  }
+  FlushPanelWrites();
+  RedrawPanel();
+  return note;
+}
+
 void KernAmp::KnobTextEntered(kernamp::RackKnob k, const char* text)
 {
   const int r = mRack.SetKnobText(k, text ? text : "");
@@ -1176,7 +1294,7 @@ void KernAmp::RigNameClicked(float x, float y)
     const IPopupMenu::Item* it = menu->GetChosenItem();
     if (!it) return;
     const int t = it->GetTag();
-    if (t == 100000) { ToggleRigManager(); return; }
+    if (t == 100000) { ShowLibrary(); return; }
     if (t >= 0 && (size_t)t < mRigMenuPaths.size()) mRack.SelectRig(mRigMenuPaths[(size_t)t], false);
   };
   mRigMenu.SetFunction(choose);
@@ -1237,7 +1355,7 @@ void KernAmp::ShowModuleMenu(kernamp::RackButton b)
     const int t = it->GetTag();
     if (t == kEdit) mRack.HandleButton(b);
     else if (t == kOnOff) mRack.Model().ToggleModuleOn(m);
-    else if (t == kLibrary) ToggleRigManager();
+    else if (t == kLibrary) ShowLibrary();
     else if (t >= kTypeBase) mRack.Model().SetSlotType(m, t - kTypeBase);
     FlushPanelWrites();
     RedrawPanel();
@@ -1488,6 +1606,16 @@ void KernAmp::ShowStatusMenu(float x, float y)
   mgr.label = "Rig Manager";
   mgr.action = [this] { ToggleRigManager(); };
   m.push_back(mgr);
+  for (const char* lv : {"docked", "overlay", "hidden"})   // round D2: where the library shows
+  {
+    MenuEntry e;
+    e.label = std::string("Library: ") + (lv[0] == 'd' ? "docked under the rack" : lv[0] == 'o' ? "over the rack (overlay)" : "hidden");
+    e.checked = mConfig.libraryView == lv;
+    e.separatorBefore = lv[0] == 'd';
+    const std::string mode = lv;
+    e.action = [this, mode] { SetLibraryView(mode); };
+    m.push_back(e);
+  }
   MenuEntry live;
   live.label = "Live mode (play 64 frames early)";
   live.checked = GetParam(kLiveMode)->Bool();
@@ -2163,6 +2291,13 @@ void KernAmp::DumpUiTestState(const std::string& name)
   {
     IGraphics* gr = GetUI();
     auto* rv = gr ? dynamic_cast<kernamp::RigManagerView*>(gr->GetControlWithTag(kCtrlRigMgr)) : nullptr;
+    if (rv) {
+      o << "window " << gr->Width() << " " << gr->Height() << " scale " << gr->GetDrawScale() << " design " << DesignHeight() << "\n";
+      o << "lib.view " << mConfig.libraryView << " shown " << (rv->IsHidden() ? 0 : 1) << "\n";
+      o << "lib.part mode " << rv->PartMode() << " entries " << rv->PartCount() << " rows " << rv->PartRowCount() << "\n";
+      for (int i = 0; i < rv->PartRowCount() && i < 40; ++i)
+        if (const auto* e = rv->PartRow(i)) o << "lib.part.row " << e->name << " | " << e->manufacturer << " | " << e->model << " | used " << e->usedIn << "\n";
+    }
     if (rv) { o << "rm.note " << rv->Note() << "\nrm.rows " << rv->RigRowCount() << "\n"; for (int i = 0; i < rv->RigRowCount() && i < 40; ++i) o << "rm.row " << rv->RigRowPath(i) << "\n"; }
   }
   o << "rig.back " << mRack.RigBackCount() << " rig.fwd " << mRack.RigForwardCount() << "\n";
@@ -2196,10 +2331,15 @@ void KernAmp::RunUiTestStep()
   // clicks go to the rig manager while it is open (it lies over the panel), else to the panel
   auto* rigMgr = dynamic_cast<kernamp::RigManagerView*>(g->GetControlWithTag(kCtrlRigMgr));
   IControl* dspInfo = g->GetControlWithTag(kCtrlDspInfo);
-  IControl* target = rigMgr && !rigMgr->IsHidden() ? static_cast<IControl*>(rigMgr)
+  // docked (round D2): the library lies below the rack, mouse steps go by their y (>= PLUG_HEIGHT = the library, in window units);
+  // overlay: it lies over the panel while it is open
+  const bool docked = mConfig.libraryView == "docked" && rigMgr && !rigMgr->IsHidden();
+  IControl* target = docked ? static_cast<IControl*>(panel)
+                     : rigMgr && !rigMgr->IsHidden() ? static_cast<IControl*>(rigMgr)
                      : dspInfo && !dspInfo->IsHidden() ? dspInfo : static_cast<IControl*>(panel);
-  if (cmd == "click") { in >> x >> y; target->OnMouseDown(x, y, mod); target->OnMouseUp(x, y, mod); }
-  else if (cmd == "rclick") { in >> x >> y; mod.R = true; target->OnMouseDown(x, y, mod); target->OnMouseUp(x, y, mod); }   // right click (menus)
+  auto mouseTarget = [&](float yy) -> IControl* { return docked && yy >= (float)PLUG_HEIGHT ? static_cast<IControl*>(rigMgr) : target; };
+  if (cmd == "click") { in >> x >> y; IControl* t = mouseTarget(y); t->OnMouseDown(x, y, mod); t->OnMouseUp(x, y, mod); }
+  else if (cmd == "rclick") { in >> x >> y; mod.R = true; IControl* t = mouseTarget(y); t->OnMouseDown(x, y, mod); t->OnMouseUp(x, y, mod); }   // right click (menus)
   else if (cmd == "hover") { in >> x >> y; panel->ForceTooltip(x, y); }                // the tooltip bubble as it shows after the delay
   else if (cmd == "morphmenu") { ShowMorphMenu(0, 0); }                 // the bottom bar's menus (no mouse hit-test: they are IControls outside the panel)
   else if (cmd == "statusmenu") { ShowStatusMenu(0, 0); }
@@ -2237,6 +2377,44 @@ void KernAmp::RunUiTestStep()
     const bool ok = rigMgr && rigMgr->TestDrag(row, p, alt);
     std::ofstream(mUiTestDir + "rmdrag.txt") << (ok ? "ok" : "not on screen") << "\n";
   }
+  else if (cmd == "libview") { std::string m; in >> m; SetLibraryView(m); ms = 800; }   // docked / overlay / hidden (round D2)
+  else if (cmd == "section")   // section <0 rigs | 1 amplifiers | 2 cabinets> [group]: a click on the tree's section rows
+  {
+    int sec = 0; std::string grp;
+    in >> sec;
+    std::getline(in >> std::ws, grp);
+    if (rigMgr) rigMgr->TestSelectSection(sec, grp);
+  }
+  else if (cmd == "usepart") { int r = 0; in >> r; if (rigMgr) rigMgr->TestUsePartRow(r); }   // double-click on an amp / cabinet row
+  else if (cmd == "dropdrag")   // dropdrag <row> <target>: drag a library row onto a rack target through the real mouse handlers
+  {                             // targets: rigname browse amp cab chainamp perf1..perf5 | nowhere (a point that is no target)
+    int row = 0; std::string tn;
+    in >> row >> tn;
+    float tx = 700.f, ty = 20.f;   // "nowhere": the top edge of the panel, where nothing takes a drop
+    bool have = tn == "nowhere";
+    if (!have) {
+      kernamp::DropTarget t = tn == "rigname" ? kernamp::DropTarget::RigName : tn == "browse" ? kernamp::DropTarget::BrowseKnob
+                            : tn == "amp" ? kernamp::DropTarget::AmpKey : tn == "cab" ? kernamp::DropTarget::CabKey
+                            : tn == "chainamp" ? kernamp::DropTarget::ChainAmp : tn.rfind("perf", 0) == 0 ? kernamp::DropTarget::PerfSlot : kernamp::DropTarget::None;
+      const int slot = tn.rfind("perf", 0) == 0 && tn.size() > 4 ? tn[4] - '1' : -1;
+      have = panel->DropTargetCenter(t, slot, tx, ty);
+    }
+    const bool ok = have && rigMgr && rigMgr->TestDragTo(row, tx, ty);
+    std::ofstream(mUiTestDir + "dropdrag.txt") << (ok ? "ok " : "not possible ") << tn << "\n";
+  }
+  else if (cmd == "dropwav")   // dropwav <target> <path>: a .wav dragged in from the Finder onto a rack target (the pointer rests there first)
+  {
+    std::string tn, p;
+    in >> tn;
+    std::getline(in >> std::ws, p);
+    float tx = 0, ty = 0;
+    kernamp::DropTarget t = tn == "amp" ? kernamp::DropTarget::AmpKey : tn == "chainamp" ? kernamp::DropTarget::ChainAmp : kernamp::DropTarget::CabKey;
+    if (tn == "nowhere") { tx = 700.f; ty = 20.f; }
+    else if (!panel->DropTargetCenter(t, -1, tx, ty)) { std::ofstream(mUiTestDir + "dropwav.txt") << "no target\n"; return; }
+    panel->OnMouseOver(tx, ty, mod);
+    panel->OnDrop(p.c_str());
+    std::ofstream(mUiTestDir + "dropwav.txt") << "dropped " << tn << "\n";
+  }
   else if (cmd == "rigmgr") { ToggleRigManager(); }   // the "Rig Manager" button
   else if (cmd == "dspinfo") { ToggleDspInfo(); }     // the "DSP Info" button
   else if (cmd == "rmlink") { ToggleRmLink(); }       // the "RM Link" button
@@ -2268,8 +2446,8 @@ void KernAmp::RunUiTestStep()
   {
     std::string k;
     in >> k;
-    IKeyPress kp("", k == "up" ? kVK_UP : k == "down" ? kVK_DOWN : kVK_ESCAPE);
-    target->OnKeyDown(0, 0, kp);
+    IKeyPress kp("", k == "up" ? kVK_UP : k == "down" ? kVK_DOWN : k == "enter" ? kVK_RETURN : kVK_ESCAPE);
+    (docked ? static_cast<IControl*>(rigMgr) : target)->OnKeyDown(0, 0, kp);
   }
   else if (cmd == "drag")
   {
@@ -2281,9 +2459,9 @@ void KernAmp::RunUiTestStep()
     for (int i = 1; i <= steps; ++i) panel->OnMouseDrag(x, y + d * i / steps, 0.f, d / steps, mod);
     panel->OnMouseUp(x, y + d, mod);
   }
-  else if (cmd == "wheel") { in >> x >> y >> d; target->OnMouseWheel(x, y, mod, d); }
+  else if (cmd == "wheel") { in >> x >> y >> d; mouseTarget(y)->OnMouseWheel(x, y, mod, d); }
   else if (cmd == "wait") { in >> ms; }
-  else if (cmd == "scale") { float f = 1.f; in >> f; g->Resize(PLUG_WIDTH, PLUG_HEIGHT, f); }   // window size (not saved)
+  else if (cmd == "scale") { float f = 1.f; in >> f; g->Resize(PLUG_WIDTH, (int)DesignHeight(), f); }   // window size (not saved)
   else if (cmd == "waitready")
   {
     // stay on this step until the engine is ready (or 60 s pass)

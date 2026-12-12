@@ -917,6 +917,10 @@ const RackEngine::RigInfo& RackEngine::rigInfo(const std::string& path) const {
   KiprRig rig;
   std::string err;
   const bool got = IsPreviewPath(path) ? (bytes = m_previewBytes, !bytes.empty()) : readFile(path, bytes);
+  if (got && LooksLikeKipr(bytes)) {   // no firmware needed for the profile fingerprints
+    info.ampDigest = RigPartDigest(bytes, RigPart::Amp);
+    info.cabDigest = RigPartDigest(bytes, RigPart::Cabinet);
+  }
   if (m_fw.loaded() && got && LooksLikeKipr(bytes) && ParseKipr(bytes, rig, err)) {
     std::string cab;
     for (const auto& kv : rig.strings) {
@@ -936,6 +940,8 @@ const RackEngine::RigInfo& RackEngine::rigInfo(const std::string& path) const {
       else if (p == "Stack/Amp/NameTag") info.amp = kv.second;
       else if (p == "Stack/Cabinet/NameTag") cab = kv.second;
     }
+    info.ampName = info.amp;
+    info.cabName = cab;
     info.amp += "/" + cab;   // the device sorts by amp, then cabinet ("Amp/C...")
     int v;
     if (nrpn("Stack/Amp/Gain") >= 0 && rig.value(nrpn("Stack/Amp/Gain"), v)) info.gain = v;
@@ -1346,11 +1352,21 @@ bool RackEngine::StoreRigToSlot(int index, int slot, std::string* what) {
   return storeSlotTo(lib.at((size_t)index).bankId, slot, what);
 }
 
-bool RackEngine::storeSlotTo(int bankId, int slot, std::string* what) {
+bool RackEngine::StoreFileToSlot(const std::string& rigPath, int slot, std::string* what) {
+  if (slot < 0 || slot > 4 || !IsFilePath(rigPath)) return false;
+  const auto& lib = Performances();
+  if (m_perfIndex < 0 || (size_t)m_perfIndex >= lib.size() || lib.at((size_t)m_perfIndex).bankId <= 0) { m_error = "store: no performance showing"; return false; }
+  std::vector<uint8_t> bytes;
+  if (!readFile(rigPath, bytes) || !LooksLikeKipr(bytes)) { m_error = "store: cannot read that rig"; return false; }
+  return storeSlotTo(lib.at((size_t)m_perfIndex).bankId, slot, what, &bytes);
+}
+
+bool RackEngine::storeSlotTo(int bankId, int slot, std::string* what, const std::vector<uint8_t>* fileRig) {
   std::vector<uint8_t> out;
   std::string err;
   std::set<int> drop;
-  if (!WriteKipr(m_rigBytes, storeValues(), m_stringEdits, out, err, storeBlobs(drop), drop)) { m_error = "store: " + err; return false; }
+  if (fileRig) out = *fileRig;   // a rig file as it is
+  else if (!WriteKipr(m_rigBytes, storeValues(), m_stringEdits, out, err, storeBlobs(drop), drop)) { m_error = "store: " + err; return false; }
   const std::vector<uint8_t> track = kiprTrack(out);
   if (track.empty()) { m_error = "store: no rig track"; return false; }
   const std::string folder = browseFolder();
@@ -1371,7 +1387,10 @@ bool RackEngine::storeSlotTo(int bankId, int slot, std::string* what) {
   bank.Load(m_settings.fwDir, folder);
   if (!bank.SetSlot(PerfBank::TrackId(bankId, slot), track, err)) { m_error = "store: " + err; return false; }
   const bool loadedSlot = IsPerfPath(m_settings.rigPath) && bankId == m_loadedBankId && slot == m_perfSlot;
-  if (loadedSlot) {   // the edits are in the slot now
+  if (loadedSlot && fileRig) {   // another rig is in the loaded slot now: load it
+    m_perfLib.load(m_settings.fwDir, folder);
+    selectPerf(m_perfIndex, slot, false);
+  } else if (loadedSlot) {   // the edits are in the slot now
     KiprRig r;
     if (ParseKipr(out, r, err)) m_rig = r;   // the model keeps pointing at m_rig
     m_rigBytes = out;

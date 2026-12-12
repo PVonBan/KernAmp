@@ -152,6 +152,8 @@ class RackEngine {
     bool favourite = false;
     std::string comment;   // Patch/Tag/Comment
     std::map<int, std::string> str;   // every string of the file by its id (amp 0x10.., cabinet 0x20..): the library view's extra columns
+    std::string ampName, cabName;   // Stack/Amp/NameTag, Stack/Cabinet/NameTag (round D2: the library's Amplifiers / Cabinets sections)
+    std::string ampDigest, cabDigest;   // RigPartDigest of the amp / cabinet profile ("" = the file has none)
     std::string owner;   // raw Patch/Tag/Favourite text: the owner name that marks "My Rigs", not a favourite flag
   };
   const RigInfo& Info(const std::string& path) const { return rigInfo(path); }
@@ -194,6 +196,10 @@ class RackEngine {
   // position `index` (a bank performance). If that is the loaded slot it is StoreSlot; otherwise the loaded
   // rig and its edits stay as they are.
   bool StoreRigToSlot(int index, int slot, std::string* what = nullptr);
+  // Round D2 (2026-12-12): a rig FILE dropped on a slot of the performance showing in Perform mode: the file's rig (as it is on
+  // disk, no panel edits) is stored into slot `slot` (0..4) of the current performance, like StoreRigToSlot; the loaded slot, when
+  // it is that one, is reloaded. False (with m_error / `what` untouched) when there is no performance or no readable rig.
+  bool StoreFileToSlot(const std::string& rigPath, int slot, std::string* what = nullptr);
   // Rig Manager selects a performance / slot (Performance/Index, Performance/SlotIndex): performance mode,
   // that position, that slot (an empty slot is only selected, nothing loads).
   void SelectPerformance(int index, int slot);
@@ -608,7 +614,7 @@ class RackEngine {
   std::string browseFolder() const;   // the rig folder (also while a performance slot is loaded)
   void updatePerformView();
   void selectPerf(int perf, int slot, bool debounce);
-  bool storeSlotTo(int bankId, int slot, std::string* what);   // StoreSlot / StoreRigToSlot
+  bool storeSlotTo(int bankId, int slot, std::string* what, const std::vector<uint8_t>* fileRig = nullptr);   // StoreSlot / StoreRigToSlot
   PerformanceLibrary m_perfLib;
   int m_perfIndex = 0, m_perfSlot = 0;
   std::string m_browseDir;            // chosen in the library tree; empty = the current rig's folder

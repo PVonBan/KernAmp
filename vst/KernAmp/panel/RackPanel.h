@@ -42,6 +42,21 @@ class RackPanel : public iplug::igraphics::IControl {
   // right-click > Enter value...: a text entry over knob `k`, starting with `initial` (RackHost::KnobTextEntered gets the text)
   void BeginKnobText(RackKnob k, const std::string& initial);
 
+  // Round D2 (2026-12-12): drops from the library. DropBegin: a drag of `kind` started -- every target that takes it is outlined;
+  // DropMove: the pointer (window coordinates) moved -- the target under it is filled; DropEnd: the button went up -- returns
+  // the target under (x, y) ({} = none) and clears the lights; DropCancel clears them. DropHitAt is the bare hit test.
+  // A .wav dragged in from the Finder arrives as OnDrop at the place the pointer was last seen over the panel.
+  void DropBegin(DropKind kind);
+  void DropMove(float x, float y);
+  DropHit DropEnd(float x, float y);
+  void DropCancel();
+  DropHit DropHitAt(DropKind kind, float x, float y) const;
+  DropGeometry MakeDropGeometry() const;   // design units; what DropHitAt tests against
+  // The centre of a target in window coordinates (the UI test driver drags to it); false when the target is not showing now.
+  bool DropTargetCenter(DropTarget t, int slot, float& x, float& y) const;
+  bool Dropping() const { return mDropKind != DropKind::None; }
+  void OnDrop(const char* str) override;
+
  private:
   float S() const { return mRECT.W() / kW; }
   float X(float x) const { return mRECT.L + x * S(); }
@@ -88,6 +103,9 @@ class RackPanel : public iplug::igraphics::IControl {
   void HideTip();
   void DrawTip(iplug::igraphics::IGraphics& g);
   bool mKnobDragged = false;
+  DropKind mDropKind = DropKind::None;   // a library drag in progress
+  DropHit mDropOver;                      // the target under the pointer
+  void DrawDropTargets(iplug::igraphics::IGraphics& g);
   std::chrono::steady_clock::time_point mLastKnobDownAt{};
 };
 

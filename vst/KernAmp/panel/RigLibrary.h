@@ -29,6 +29,13 @@ struct LibraryNode {
   bool factory = false;
   bool removable = false;
   bool ir = false;         // an impulse-response folder: `rigs` counts its .wav files
+  // Round D2 (2026-12-12): the rows the view adds itself between the rig folders and the impulse responses. section 0 = a folder
+  // (or a plain heading when the path is empty); 1 = the AMPLIFIERS section's rows, 2 = the CABINETS section's rows. `group` is
+  // the manufacturer / speaker a row filters by ("" = the whole section); `head` marks the section's own heading row, `label`
+  // rows (such as "By manufacturer") are not clickable. `rigs` is the number of entries.
+  int section = 0;
+  std::string group;
+  bool head = false, caption = false;
 };
 
 // The tree, flattened in display order: each location, then its folders (alphabetical, depth first). Skips hidden

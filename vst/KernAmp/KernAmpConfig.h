@@ -39,6 +39,9 @@ struct Config {
     std::string irLocations;    // impulse-response folders added to the library view, joined by '|' (2026-12-11)
     std::string libraryColumns; // the library view's visible columns (sort keys joined by ','); empty = the default five
     std::string irSelected;     // the impulse response used as the cabinet by new instances ("" = the Kemper cabinet)
+    // Round D2 (2026-12-12): where the Rig Manager library shows -- "docked" (below the rack in the same window, the default for
+    // new instances), "overlay" (over the rack panel, toggled by the Rig Manager button) or "hidden"
+    std::string libraryView = "docked";
     std::string rigLocations;   // folders the user added to the Rig Manager library, joined by '|' (panel/RigLibrary.h)
 };
 

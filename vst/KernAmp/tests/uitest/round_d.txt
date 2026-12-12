@@ -55,7 +55,8 @@ dump d33_after_undo
 click 470 267
 wait 2500
 dump d34_after_redo
-# --- rig drag between folders, on the scratch folder
+# --- rig drag between folders, on the scratch folder (the library is docked by default since D2: this script tests the overlay)
+libview overlay
 rigmgr
 wait 800
 rmaddfolder @SCRATCH@/A

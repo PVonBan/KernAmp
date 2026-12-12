@@ -158,6 +158,7 @@ void RackPanel::Draw(IGraphics& g) {
   for (int b = 0; b < (int)RackButton::Count; ++b) mLight[(size_t)b] = mHost->ButtonLight((RackButton)b);
   for (int b = 0; b < (int)RackButton::Count; ++b) DrawButton(g, b);
   for (int k = 0; k < (int)RackKnob::Count; ++k) DrawKnob(g, k);
+  DrawDropTargets(g);
   DrawTip(g);
 }
 
@@ -1131,6 +1132,113 @@ void RackPanel::DrawTip(IGraphics& g) {
   g.DrawRoundRect(IColor(255, 110, 116, 128), box, 4.f, nullptr, 1.f);
   for (size_t n = 0; n < lines.size(); ++n)
     g.DrawText(font, lines[n].c_str(), IRECT(l + pad, t + pad + n * lh, l + w + pad + 4.f, t + pad + (n + 1) * lh));
+}
+
+}  // namespace kernamp
+
+// ---- drops from the library (round D2, 2026-12-12) -------------------------------------------------------------------------
+namespace kernamp {
+
+DropGeometry RackPanel::MakeDropGeometry() const {
+  DropGeometry d;
+  const LcdState& L = mHost->Panel().lcd;
+  const bool browser = mHost->Mode() == 2 && L.home && !L.dialog && !L.noFirmware && !L.profiling && mHost->Panel().rigLoaded;
+  const bool perf = mHost->Mode() == 3 && L.home && !L.dialog && L.perfValid;
+  const float k = kLcdW / 416.f;
+  d.rigNameOn = d.chainOn = browser;
+  d.rigName = {kLcdX + 3 * k, kLcdY + 33 * k, kLcdX + 298 * k, kLcdY + 64 * k};
+  // the amp box of the chain row (LcdRaster: slots of 30, gap 7, the amp box takes the rest; y 17..30)
+  {
+    const int wSlot = 30, gap = 7, wAmp = 416 - 8 * wSlot - 10 * gap;
+    const float x0 = (float)(gap + 4 * (wSlot + gap));
+    d.chainAmp = {kLcdX + x0 * k, kLcdY + 16 * k, kLcdX + (x0 + wAmp) * k, kLcdY + 31 * k};
+  }
+  const ButtonDef& a = kButtons[(int)RackButton::Amp];
+  const ButtonDef& c = kButtons[(int)RackButton::Cab];
+  d.ampKey = {a.cx - a.w / 2 - 3, a.y - 3, a.cx + a.w / 2 + 3, a.y + a.h + 3};
+  d.cabKey = {c.cx - c.w / 2 - 3, c.y - 3, c.cx + c.w / 2 + 3, c.y + c.h + 3};
+  const KnobDef& b = kKnobs[(int)RackKnob::Browse];
+  d.browseCx = b.cx; d.browseCy = b.cy; d.browseR = b.d / 2 + 6;
+  d.perfOn = perf;
+  const int w = (416 - 6 - 4 * 3) / 5;
+  for (int i = 0; i < 5; ++i) {
+    const float x = 3.f + (float)(i * (w + 3));
+    d.perfSlot[i] = {kLcdX + x * k, kLcdY + 50 * k, kLcdX + (x + w) * k, kLcdY + 95 * k};
+  }
+  return d;
+}
+
+DropHit RackPanel::DropHitAt(DropKind kind, float x, float y) const {
+  if (!mRECT.Contains(x, y)) return {};
+  return HitDropTarget(MakeDropGeometry(), kind, (x - mRECT.L) / S(), (y - mRECT.T) / S());
+}
+
+bool RackPanel::DropTargetCenter(DropTarget t, int slot, float& x, float& y) const {
+  const DropGeometry d = MakeDropGeometry();
+  DropRect r;
+  switch (t) {
+    case DropTarget::RigName: if (!d.rigNameOn) return false; r = d.rigName; break;
+    case DropTarget::ChainAmp: if (!d.chainOn) return false; r = d.chainAmp; break;
+    case DropTarget::AmpKey: r = d.ampKey; break;
+    case DropTarget::CabKey: r = d.cabKey; break;
+    case DropTarget::BrowseKnob: x = X(d.browseCx); y = Y(d.browseCy); return true;
+    case DropTarget::PerfSlot: if (!d.perfOn || slot < 0 || slot > 4) return false; r = d.perfSlot[slot]; break;
+    default: return false;
+  }
+  x = X((r.l + r.r) * 0.5f);
+  y = Y((r.t + r.b) * 0.5f);
+  return true;
+}
+
+void RackPanel::DropBegin(DropKind kind) { mDropKind = kind; mDropOver = {}; SetDirty(false); }
+void RackPanel::DropMove(float x, float y) {
+  if (mDropKind == DropKind::None) return;
+  const DropHit h = DropHitAt(mDropKind, x, y);
+  if (h.target != mDropOver.target || h.slot != mDropOver.slot) { mDropOver = h; SetDirty(false); }
+}
+DropHit RackPanel::DropEnd(float x, float y) {
+  const DropKind k = mDropKind;
+  const DropHit h = k == DropKind::None ? DropHit{} : DropHitAt(k, x, y);
+  DropCancel();
+  return h;
+}
+void RackPanel::DropCancel() { mDropKind = DropKind::None; mDropOver = {}; SetDirty(false); }
+
+void RackPanel::OnDrop(const char* str) {
+  // a .wav from the Finder / Explorer: the pointer's last place over the panel decides (OnMouseOver); the CABINET key (or
+  // AMPLIFIER) loads it as the cabinet IR, in place. Anything else: nothing.
+  if (!str || !mHoverTracking) return;
+  std::string p = str;
+  std::string ext = p.size() > 4 ? p.substr(p.size() - 4) : std::string();
+  for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
+  if (ext != ".wav") return;
+  const DropHit h = DropHitAt(DropKind::Ir, mHoverX, mHoverY);
+  if (h.target != DropTarget::None) mHost->DropOnRack(h, DropKind::Ir, p);
+}
+
+void RackPanel::DrawDropTargets(IGraphics& g) {
+  if (mDropKind == DropKind::None) return;
+  const DropGeometry d = MakeDropGeometry();
+  const IColor lit(255, 255, 165, 0);
+  auto box = [&](const DropRect& r, bool over) {
+    const IRECT b(X(r.l), Y(r.t), X(r.r), Y(r.b));
+    if (over) g.FillRoundRect(IColor(90, 255, 165, 0), b, 3.f);
+    g.DrawRoundRect(lit, b, 3.f, nullptr, over ? 3.f : 1.5f);
+  };
+  auto takes = [&](DropTarget t) { return ActionFor(t, mDropKind) != DropAction::None; };
+  const bool over = mDropOver.target != DropTarget::None;
+  if (d.rigNameOn && takes(DropTarget::RigName)) box(d.rigName, over && mDropOver.target == DropTarget::RigName);
+  if (d.chainOn && takes(DropTarget::ChainAmp)) box(d.chainAmp, over && mDropOver.target == DropTarget::ChainAmp);
+  if (takes(DropTarget::AmpKey)) box(d.ampKey, over && mDropOver.target == DropTarget::AmpKey);
+  if (takes(DropTarget::CabKey)) box(d.cabKey, over && mDropOver.target == DropTarget::CabKey);
+  if (takes(DropTarget::BrowseKnob)) {
+    const IRECT b(X(d.browseCx - d.browseR), Y(d.browseCy - d.browseR), X(d.browseCx + d.browseR), Y(d.browseCy + d.browseR));
+    const bool o = over && mDropOver.target == DropTarget::BrowseKnob;
+    if (o) g.FillEllipse(IColor(90, 255, 165, 0), b);
+    g.DrawEllipse(lit, b, nullptr, o ? 3.f : 1.5f);
+  }
+  if (d.perfOn && takes(DropTarget::PerfSlot))
+    for (int i = 0; i < 5; ++i) box(d.perfSlot[i], over && mDropOver.target == DropTarget::PerfSlot && mDropOver.slot == i);
 }
 
 }  // namespace kernamp

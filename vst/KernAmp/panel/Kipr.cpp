@@ -10,6 +10,7 @@
 #include "FirmwareUi.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <map>
 #include <set>
 
@@ -435,6 +436,26 @@ void putVarlenK(std::vector<uint8_t>& o, uint32_t v) {
 }
 
 }  // namespace
+
+std::string RigPartDigest(const std::vector<uint8_t>& kipr, RigPart part) {
+  std::vector<uint8_t> head, tail, after;
+  std::vector<KEvent> ev;
+  std::string err;
+  if (!splitKipr(kipr, head, ev, tail, after, err)) return std::string();
+  uint64_t h = 1469598103934665603ULL;
+  bool any = false;
+  for (const auto& e : ev) {
+    if (e.part != part || e.payload.size() < 9 || e.payload[5] != 4) continue;   // profile blobs only
+    any = true;
+    // the bank byte and the blob; the slot byte (6) is not part of the profile
+    for (size_t i = 7; i < e.payload.size(); ++i) { h ^= e.payload[i]; h *= 1099511628211ULL; }
+    h ^= 0xFF; h *= 1099511628211ULL;   // event boundary
+  }
+  if (!any) return std::string();
+  char b[17];
+  snprintf(b, sizeof b, "%016llx", (unsigned long long)h);
+  return b;
+}
 
 bool HasRigPart(const std::vector<uint8_t>& kipr, RigPart part) {
   std::vector<uint8_t> head, tail, after;

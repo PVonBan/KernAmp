@@ -5,7 +5,10 @@
 // No iPlug2 dependency, so the plugin, RackEngine and the headless tests share it.
 #pragma once
 
+#include "DropTargets.h"
 #include "PanelModel.h"
+
+#include <string>
 
 namespace kernamp {
 
@@ -56,6 +59,9 @@ class RackHost {
   // never 4, the amp), and a value typed into a knob's text entry (right-click > Enter value...). Default: nothing.
   virtual void ChainDropped(int /*from*/, int /*to*/) {}
   virtual void KnobTextEntered(RackKnob /*k*/, const char* /*text*/) {}
+  // Round D2 (2026-12-12): something was dragged out of the library (or a .wav from the Finder) and dropped on a lit target of the
+  // panel (panel/DropTargets.h). Returns a short note of what happened ("" = nothing done). Default: nothing.
+  virtual std::string DropOnRack(const DropHit& /*hit*/, DropKind /*kind*/, const std::string& /*path*/) { return std::string(); }
 };
 
 }  // namespace kernamp

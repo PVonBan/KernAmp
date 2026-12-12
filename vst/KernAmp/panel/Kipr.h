@@ -83,4 +83,10 @@ bool ComposeRig(const std::vector<uint8_t>& base, const std::vector<uint8_t>& am
 // True if the file carries events of `part` (a rig with an amp profile / a cabinet profile).
 bool HasRigPart(const std::vector<uint8_t>& kipr, RigPart part);
 
+// A fingerprint of the profile of one part (round D2, 2026-12-12): a 64-bit FNV-1a of the payload of every profile blob event
+// (SysEx function 4: banks 0x10 / 0x11 / 0x21 for the amp, 0x20 / 0x31 / 0x41 for the cabinet), as 16 hex digits. Two rigs with
+// the same amp profile give the same digest whatever else differs (name, effects, cabinet...); that is what the library's
+// Amplifiers / Cabinets sections de-duplicate by. "" when the file is no .kipr or has no profile blob of that part.
+std::string RigPartDigest(const std::vector<uint8_t>& kipr, RigPart part);
+
 }  // namespace kernamp

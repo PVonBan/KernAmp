@@ -12,10 +12,10 @@ git clone -q --branch "$BR" https://github.com/PVonBan/KernAmp.git src || exit 1
 echo "branch $BR tip $(git -C src rev-parse --short HEAD) $(TZ=America/New_York date '+%-I:%M %p ET')"
 ( cd src && ./vst/bootstrap.sh > "$W/bootstrap.log" 2>&1 ) || { tail -5 "$W/bootstrap.log"; echo BOOTSTRAP FAILED; exit 1; }
 cmake -S src/vst/KernAmp -B b -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 > cfg.log 2>&1 || { tail -15 cfg.log; echo CONFIGURE FAILED; exit 1; }
-T="rack_ui_test rig_library_test rig_files_test ir_convolver_test resampler_test kipr_compose_test rack_e2e dsp_bench"
+T="rack_ui_test rig_library_test part_library_test rig_files_test ir_convolver_test resampler_test kipr_compose_test rack_e2e dsp_bench"
 make -C b -j8 $T > build.log 2>&1 || { grep -E "error|Error" build.log | head -30; echo BUILD FAILED; exit 1; }
 echo "tools built $(TZ=America/New_York date '+%-I:%M %p ET')"
-for t in rack_ui_test rig_library_test ir_convolver_test resampler_test kipr_compose_test; do
+for t in rack_ui_test rig_library_test part_library_test ir_convolver_test resampler_test kipr_compose_test; do
   echo "--- $t"; ./b/$t 2>&1 | tail -4
 done
 RIG=$(ls "$FW"/Rigs/*.kipr 2>/dev/null | head -1)

@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <iterator>
 #include <map>
+#include <set>
 #include <sstream>
 
 using namespace iplug;
@@ -103,6 +104,42 @@ void RigManagerView::rebuildTree() {
     if (!known) locs.push_back({"Current Folder", cur, false, false});
   }
   m_tree = ScanLibrary(locs);
+  {   // round D2: the four sections of the tree -- RIGS (the folders above), AMPLIFIERS, CABINETS, IMPULSE RESPONSES
+    LibraryNode rigsHead;
+    rigsHead.label = "RIGS";
+    m_tree.insert(m_tree.begin(), rigsHead);
+    if (m_partMode) gatherParts();
+    for (int sec = 1; sec <= 2; ++sec) {
+      LibraryNode h;
+      h.label = sec == 1 ? "AMPLIFIERS" : "CABINETS";
+      h.section = sec;
+      h.head = true;
+      h.rigs = m_partMode == sec ? (int)m_parts.size() : -1;   // counted once the section has been opened
+      m_tree.push_back(h);
+      if (m_partMode != sec) continue;
+      LibraryNode all;
+      all.label = sec == 1 ? "All amplifiers" : "All cabinets";
+      all.section = sec;
+      all.depth = 1;
+      all.rigs = (int)m_parts.size();
+      m_tree.push_back(all);
+      LibraryNode cap;
+      cap.label = sec == 1 ? "By manufacturer" : "By speaker";
+      cap.section = sec;
+      cap.caption = true;
+      cap.depth = 1;
+      m_tree.push_back(cap);
+      for (const auto& gname : PartGroups(m_parts)) {
+        LibraryNode n;
+        n.label = gname;
+        n.section = sec;
+        n.group = gname;
+        n.depth = 2;
+        for (const auto& e : m_parts) if (PartGroup(e) == gname) ++n.rigs;
+        m_tree.push_back(n);
+      }
+    }
+  }
   // the impulse-response section: a heading row (empty path), then each added IR folder with its folders
   {
     LibraryNode head;
@@ -120,9 +157,11 @@ void RigManagerView::rebuildTree() {
     for (auto& n : ScanLibrary(irl)) m_tree.push_back(std::move(n));
   }
   m_treeScroll = std::max(0, std::min(m_treeScroll, std::max(0, (int)m_tree.size() - treeRows())));
+  if (m_partMode) refreshParts();
 }
 
 void RigManagerView::selectFolder(const std::string& dir) {
+  if (m_partMode) { m_partMode = 0; rebuildTree(); }
   m_irMode = false;
   m_treeFolder = dir;
   m_engine.SetBrowseFolder(dir);
@@ -184,6 +223,7 @@ void RigManagerView::addIrFolder() {
 }
 
 void RigManagerView::selectIrFolder(const std::string& dir) {
+  if (m_partMode) { m_partMode = 0; rebuildTree(); }
   m_irMode = true;
   m_irFolder = dir;
   m_scroll = 0;
@@ -269,7 +309,9 @@ void RigManagerView::Open() {
   // first opening: show the folder the rig browser is on (the current rig's), else the factory rigs
   if (m_treeFolder.empty()) {
     m_treeFolder = m_engine.BrowseFolder();
-    if (m_treeFolder.empty() && !m_tree.empty()) { m_treeFolder = m_tree[0].path; m_engine.SetBrowseFolder(m_treeFolder); }
+    if (m_treeFolder.empty())
+      for (const auto& nd : m_tree)
+        if (!nd.path.empty() && !nd.ir && nd.section == 0) { m_treeFolder = nd.path; m_engine.SetBrowseFolder(m_treeFolder); break; }
   }
   refresh();
   const auto it = std::find(m_rows.begin(), m_rows.end(), m_engine.Settings().rigPath);
@@ -354,9 +396,10 @@ void RigManagerView::Draw(IGraphics& g) {
   const std::string& cur = m_engine.Settings().rigPath;
   const std::string folderPath = m_irMode ? m_irFolder : m_engine.BrowseFolder();
   // searching rigs covers every folder of the library (refresh): the header says so instead of naming the open folder
-  const std::string folder = !m_irMode && !m_search.empty() ? std::string("Search in all folders: \"") + m_search + "\""
+  const std::string folder = m_partMode ? std::string(m_partMode == 1 ? "Amplifiers" : "Cabinets") + " in all library folders" + (m_partGroup.empty() ? "" : ": " + m_partGroup)
+                           : !m_irMode && !m_search.empty() ? std::string("Search in all folders: \"") + m_search + "\""
                            : folderPath.empty() ? std::string("(no rig folder -- add one with Add Folder...)") : folderPath;
-  g.DrawText(dim, (folder + "   " + std::to_string(shownRows().size()) + (m_irMode ? " impulse responses" : " rigs") + (m_note.empty() ? "" : "   |   " + m_note)).c_str(),
+  g.DrawText(dim, (folder + "   " + std::to_string(shownRows().size()) + (m_irMode ? " impulse responses" : m_partMode == 1 ? " amplifiers" : m_partMode == 2 ? " cabinets" : " rigs") + (m_note.empty() ? "" : "   |   " + m_note)).c_str(),
              IRECT(head.L + 130, head.T, importRect().L - 10, head.B));
   const IRECT ir = importRect();
   g.FillRoundRect(IColor(255, 44, 47, 53), ir, 4.f);
@@ -380,12 +423,26 @@ void RigManagerView::Draw(IGraphics& g) {
     for (int i = 0; i < tn && m_treeScroll + i < (int)m_tree.size(); ++i) {
       const LibraryNode& nd = m_tree[(size_t)(m_treeScroll + i)];
       const IRECT rr(tr.L, tr.T + i * kTreeRowH, tr.R, tr.T + (i + 1) * kTreeRowH);
-      if (nd.path.empty()) {   // the IMPULSE RESPONSES heading
+      if (nd.section) {   // round D2: the AMPLIFIERS / CABINETS rows
+        const bool onSec = m_partMode == nd.section && nd.group == m_partGroup && !nd.caption && !nd.head;
+        if (nd.head) {
+          g.FillRect(m_partMode == nd.section ? kSel : IColor(255, 22, 23, 26), rr);
+          g.DrawText(IText(11.f, kAccent, "Roboto-Regular", EAlign::Near, EVAlign::Middle), nd.label.c_str(), IRECT(rr.L + 12, rr.T, rr.R - 8, rr.B));
+          if (nd.rigs >= 0) g.DrawText(IText(11.f, kDim, "Roboto-Regular", EAlign::Far, EVAlign::Middle), std::to_string(nd.rigs).c_str(), IRECT(rr.L, rr.T, rr.R - 10, rr.B));
+          continue;
+        }
+        if (onSec) { g.FillRect(kSel, rr); g.FillRect(kAccent, IRECT(rr.L, rr.T, rr.L + 3, rr.B)); }
+        g.DrawText(IText(nd.caption ? 10.f : 12.f, nd.caption ? IColor(255, 120, 124, 132) : onSec ? kText : kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle),
+                   nd.label.c_str(), IRECT(rr.L + 12.f + 12.f * (float)(nd.depth - 1), rr.T, rr.R - 44, rr.B));
+        if (!nd.caption) g.DrawText(IText(11.f, kDim, "Roboto-Regular", EAlign::Far, EVAlign::Middle), std::to_string(nd.rigs).c_str(), IRECT(rr.L, rr.T, rr.R - 10, rr.B));
+        continue;
+      }
+      if (nd.path.empty()) {   // the RIGS / IMPULSE RESPONSES headings
         g.FillRect(IColor(255, 22, 23, 26), rr);
         g.DrawText(IText(11.f, kAccent, "Roboto-Regular", EAlign::Near, EVAlign::Middle), nd.label.c_str(), IRECT(rr.L + 12, rr.T, rr.R - 8, rr.B));
         continue;
       }
-      const bool on = nd.ir ? (m_irMode && nd.path == m_irFolder) : (!m_irMode && nd.path == m_engine.BrowseFolder());
+      const bool on = nd.ir ? (m_irMode && nd.path == m_irFolder) : (!m_irMode && !m_partMode && nd.path == m_engine.BrowseFolder());
       if (on) { g.FillRect(kSel, rr); g.FillRect(kAccent, IRECT(rr.L, rr.T, rr.L + 3, rr.B)); }
       const float ind = 12.f + 14.f * (float)nd.depth;
       g.DrawText(IText(nd.location ? 13.f : 12.f, nd.location || on ? kText : kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle),
@@ -424,6 +481,22 @@ void RigManagerView::Draw(IGraphics& g) {
                : active.empty() ? "Click an IR to use it as the cabinet; right-click or Space to audition"
                                 : ("Cabinet: " + baseName(active)).c_str(),
                IRECT(ab.R + 12, cb.T, mRECT.R - kPad, cb.B));
+  } else if (m_partMode) {   // round D2: Clean / Crunch / High Gain / Bass
+    static const char* const kPartChips[] = {"All", "Clean", "Crunch", "High Gain", "Bass"};
+    for (int f = 0; f < 5; ++f) {
+      IRECT measure;
+      g.MeasureText(centre, kPartChips[f], measure);
+      const float w = measure.W() + 22;
+      const IRECT chip(x, cy, x + w, cy + kChipH - 8);
+      const bool on = m_partFilter == f;
+      g.FillRoundRect(on ? kAccent : IColor(255, 40, 43, 49), chip, 11.f);
+      g.DrawText(on ? IText(12.f, IColor(255, 20, 20, 20), "Roboto-Regular", EAlign::Center, EVAlign::Middle) : centre, kPartChips[f], chip);
+      m_hits.push_back({chip, 2, f});
+      x += w + 6;
+    }
+    g.DrawText(IText(12.f, kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle),
+               "Double-click or right-click > Use swaps only the amp / cabinet; arrows try each on the current rig; drag onto the rack",
+               IRECT(x + 6, cy, mRECT.R - kPad, cy + kChipH - 8));
   } else if (const auto* l = fw.listEntries("FilterList"))
     for (const auto& e : *l) {
       if (!RackEngine::FilterSupported(e.first)) continue;
@@ -442,7 +515,7 @@ void RigManagerView::Draw(IGraphics& g) {
       x += w + 6;
     }
   // sort order label (the device's text)
-  if (const auto* l = m_irMode ? nullptr : fw.listEntries("SortList"))
+  if (const auto* l = m_irMode || m_partMode ? nullptr : fw.listEntries("SortList"))
     for (const auto& e : *l)
       if (e.first == m_engine.RigSort())
         g.DrawText(IText(12.f, kDim, "Roboto-Regular", EAlign::Far, EVAlign::Middle), e.second.c_str(),
@@ -489,6 +562,8 @@ void RigManagerView::Draw(IGraphics& g) {
     if (m_irRows.empty())
       g.DrawText(IText(14.f, kDim, "Roboto-Regular", EAlign::Center, EVAlign::Middle),
                  m_search.empty() ? "No .wav files in this folder" : "No impulse responses match the search", lr);
+  } else if (m_partMode) {
+    drawPartList(g);
   } else {
   float cx = lr.L + kStarW;   // the star column sits in front of Name
   for (int ci : vis) {
@@ -551,7 +626,7 @@ void RigManagerView::Draw(IGraphics& g) {
     }
   }
   }
-  if (!m_irMode && m_rows.empty())
+  if (!m_irMode && !m_partMode && m_rows.empty())
     g.DrawText(IText(14.f, kDim, "Roboto-Regular", EAlign::Center, EVAlign::Middle),
                m_search.empty() ? "No rigs in this view" : "No rigs match the search", lr);
   // scroll bar
@@ -566,14 +641,15 @@ void RigManagerView::Draw(IGraphics& g) {
       const IRECT rr(treeRect().L, treeRect().T + (ti - m_treeScroll) * kTreeRowH, treeRect().R, treeRect().T + (ti - m_treeScroll + 1) * kTreeRowH);
       g.DrawRect(kAccent, rr, nullptr, 2.f);
     }
-    for (int k = m_dragIr ? 1 : 0; k < 2; ++k) {
+    for (int k = 0; k < 2; ++k) {
+      if ((m_dragIr && k == 0) || (m_partMode == 1 && k == 1) || (m_partMode == 2 && k == 0)) continue;   // a cabinet only goes to CABINET
       const IRECT t = k == 0 ? ampTile() : cabTile();
       const bool over = t.Contains(m_curX, m_curY);
       g.FillRoundRect(over ? kAccent : IColor(255, 52, 56, 64), t, 6.f);
       g.DrawText(IText(13.f, over ? IColor(255, 20, 20, 20) : kText, "Roboto-Regular", EAlign::Center, EVAlign::Middle),
                  k == 0 ? "Drop here: use its AMP" : m_dragIr ? "Drop here: use as CABINET" : "Drop here: use its CABINET", t);
     }
-    const std::string what = m_dragIr ? baseName(m_dragPaths[0]) : m_dragPaths.size() == 1 ? m_engine.Info(m_dragPaths[0]).name : std::to_string(m_dragPaths.size()) + " rigs";
+    const std::string what = m_dragIr ? baseName(m_dragPaths[0]) : m_partMode && m_partAt.count(m_dragPaths[0]) ? m_parts[m_partAt[m_dragPaths[0]]].name : m_dragPaths.size() == 1 ? m_engine.Info(m_dragPaths[0]).name : std::to_string(m_dragPaths.size()) + " rigs";
     IRECT m;
     g.MeasureText(txt, what.c_str(), m);
     const IRECT lab(m_curX + 12, m_curY + 4, m_curX + 12 + m.W() + 16, m_curY + 26);
@@ -647,7 +723,7 @@ void RigManagerView::OnMouseDown(float x, float y, const IMouseMod& mod) {
     else if (editButton(false).Contains(x, y) || !editBox().Contains(x, y)) { m_editing = false; SetDirty(false); }
     return;
   }
-  if (closeRect().Contains(x, y)) { Hide(true); if (m_onClose) m_onClose(); return; }
+  if (closeRect().Contains(x, y)) { if (m_host.requestHide) m_host.requestHide(); else { Hide(true); if (m_onClose) m_onClose(); } return; }
   if (importRect().Contains(x, y)) { importFolder(); return; }
   if (searchRect().Contains(x, y)) {
     GetUI()->CreateTextEntry(*this, IText(13.f, COLOR_BLACK, "Roboto-Regular", EAlign::Near), searchRect(), m_search.c_str());
@@ -659,7 +735,11 @@ void RigManagerView::OnMouseDown(float x, float y, const IMouseMod& mod) {
     const int i = treeRowAt(x, y);
     if (i < 0) return;
     const LibraryNode& nd = m_tree[(size_t)i];
-    if (nd.path.empty()) return;   // the IMPULSE RESPONSES heading
+    if (nd.section) {   // round D2: the AMPLIFIERS / CABINETS rows (a caption row does nothing)
+      if (!nd.caption && !mod.R) selectSection(nd.section, nd.group);
+      return;
+    }
+    if (nd.path.empty()) return;   // the RIGS / IMPULSE RESPONSES headings
     if (mod.R) { showFolderMenu(nd, x, y); return; }
     if (nd.ir) selectIrFolder(nd.path); else selectFolder(nd.path);
     return;
@@ -674,6 +754,7 @@ void RigManagerView::OnMouseDown(float x, float y, const IMouseMod& mod) {
   for (const auto& h : m_hits)
     if (h.r.Contains(x, y)) {
       if (h.kind == 1 && mod.R) { showColumnMenu(x, y); return; }   // right-click on a header: which columns to show
+      if (h.kind == 2) { m_partFilter = h.value; m_scroll = 0; refreshParts(); SetDirty(false); return; }
       if (h.kind == 0) m_engine.SetRigFilter(h.value);
       else {   // same column: flip direction; another column: ascending (odd code)
         const int code = m_engine.RigSort() / 2 == h.value ? (m_engine.RigSort() ^ 1) : h.value * 2 + 1;
@@ -684,6 +765,21 @@ void RigManagerView::OnMouseDown(float x, float y, const IMouseMod& mod) {
       return;
     }
   const IRECT lr = listRect();
+  if (m_partMode && lr.Contains(x, y)) {   // amps / cabinets: a click selects, a double-click uses, right-click = menu, a drag goes to a target
+    const int row = m_scroll + (int)((y - lr.T) / kRowH);
+    if (row < 0 || row >= (int)m_partRows.size()) return;
+    if (mod.R) { m_sel = m_anchor = row; showPartMenu(row, x, y); SetDirty(false); return; }
+    const auto now = std::chrono::steady_clock::now();
+    const bool dbl = row == m_lastClickRow && now - m_lastClickAt < std::chrono::milliseconds(450);
+    m_lastClickRow = dbl ? -2 : row;
+    m_lastClickAt = now;
+    m_sel = m_anchor = row;
+    if (dbl) { usePartRow(row); return; }
+    m_pressRow = row;
+    m_pressX = x; m_pressY = y;
+    SetDirty(false);
+    return;
+  }
   if (m_irMode && lr.Contains(x, y)) {   // impulse responses: a click loads on release, a drag goes to the CABINET tile
     const int row = m_scroll + (int)((y - lr.T) / kRowH);
     if (row < 0 || row >= (int)m_irRows.size()) return;
@@ -694,7 +790,7 @@ void RigManagerView::OnMouseDown(float x, float y, const IMouseMod& mod) {
     SetDirty(false);
     return;
   }
-  if (!m_irMode && mod.R && !lr.Contains(x, y) && y > lr.T - kColH && y <= lr.T && x >= lr.L && x <= lr.R) { showColumnMenu(x, y); return; }
+  if (!m_irMode && !m_partMode && mod.R && !lr.Contains(x, y) && y > lr.T - kColH && y <= lr.T && x >= lr.L && x <= lr.R) { showColumnMenu(x, y); return; }
   if (lr.Contains(x, y)) {
     const int row = m_scroll + (int)((y - lr.T) / kRowH);
     if (row < 0 || row >= (int)m_rows.size()) return;
@@ -736,10 +832,14 @@ void RigManagerView::OnMouseDrag(float x, float y, float dX, float dY, const IMo
     m_dragIr = m_irMode;
     const std::string& p = shownRows()[(size_t)m_pressRow];
     m_dragPaths.clear();
-    if (!m_irMode && m_marked.count(p)) m_dragPaths.assign(m_marked.begin(), m_marked.end());
+    if (!m_irMode && !m_partMode && m_marked.count(p)) m_dragPaths.assign(m_marked.begin(), m_marked.end());
     else m_dragPaths.push_back(p);
+    if (m_host.dropBegin) m_host.dropBegin(dragKind());
   }
-  if (m_dragging) SetDirty(false);
+  if (m_dragging) {
+    if (m_host.dropMove) m_host.dropMove(x, y);   // the rack panel (docked under or over it) lights the target under the pointer
+    SetDirty(false);
+  }
 }
 
 void RigManagerView::OnMouseUp(float x, float y, const IMouseMod& mod) {
@@ -751,7 +851,25 @@ void RigManagerView::OnMouseUp(float x, float y, const IMouseMod& mod) {
   if (dragged) {
     const std::vector<std::string> paths = m_dragPaths;
     m_dragPaths.clear();
-    if (paths.empty()) { SetDirty(false); return; }
+    const DropKind kind = dragKind();
+    if (paths.empty()) { if (m_host.dropCancel) m_host.dropCancel(); SetDirty(false); return; }
+    // round D2: a drop on the rack panel (outside this view): the panel decides what it takes, the plug-in does it
+    if (m_host.dropEnd && !mRECT.Contains(x, y)) {
+      const std::string note = m_host.dropEnd(x, y, kind, paths[0]);
+      if (!note.empty()) m_note = note;
+      m_dragIr = false;
+      SetDirty(false);
+      return;
+    }
+    if (m_host.dropCancel) m_host.dropCancel();
+    if (m_partMode) {   // an amp / cabinet entry: its own tile (and the same swap as a double-click)
+      if ((m_partMode == 1 && ampTile().Contains(x, y)) || (m_partMode == 2 && cabTile().Contains(x, y))) {
+        const bool ok = m_partMode == 1 ? m_engine.UseRigPart(paths[0], true) : useCabinetFrom(paths[0]);
+        if (ok && m_partAt.count(paths[0])) m_note = std::string(m_partMode == 1 ? "amp: " : "cabinet: ") + m_parts[m_partAt[paths[0]]].name;
+      }
+      SetDirty(false);
+      return;
+    }
     if (m_dragIr) {   // an impulse response: only the CABINET tile takes it
       m_dragIr = false;
       if (cabTile().Contains(x, y) && m_host.loadIr) {
@@ -775,6 +893,7 @@ void RigManagerView::OnMouseUp(float x, float y, const IMouseMod& mod) {
     SetDirty(false);
     return;
   }
+  if (m_partMode) return;   // a click on an amp / cabinet only selects; double-click, Enter or the menu use it
   if (m_irMode) { if (row >= 0 && row < (int)m_irRows.size() && !mod.R) loadIrRow(row); return; }
   if (row >= 0 && row < (int)m_rows.size() && !mod.R && !mod.C && !mod.S) load(row);   // a plain click
 }
@@ -995,11 +1114,18 @@ bool RigManagerView::OnKeyDown(float x, float y, const IKeyPress& key) {
       return true;
     }
     if (m_host.stopAudition) m_host.stopAudition();
+    if (m_host.requestHide) { m_host.requestHide(); return true; }
     Hide(true);
     if (m_onClose) m_onClose();
     return true;
   }
   if (m_editing) return true;   // modal
+  if (m_partMode) {   // amps / cabinets: the arrows try each on the current rig; Enter uses the selected one
+    if (key.VK == kVK_RETURN) { if (m_sel >= 0) usePartRow(m_sel); return true; }
+    if (key.VK == kVK_DOWN && !m_partRows.empty()) { usePartRow(std::min((int)m_partRows.size() - 1, m_sel + 1)); ensureVisible(m_sel); return true; }
+    if (key.VK == kVK_UP && !m_partRows.empty()) { usePartRow(std::max(0, m_sel - 1)); ensureVisible(m_sel); return true; }
+    return false;
+  }
   if (m_irMode) {
     const bool aud = isAuditioning();
     if (key.VK == kVK_SPACE) { if (m_sel >= 0) auditionIrRow(m_sel); return true; }
@@ -1035,8 +1161,173 @@ void RigManagerView::OnTextEntryCompletion(const char* str, int valIdx) {
   m_search = text;
   m_scroll = 0;
   if (m_irMode) refreshIr();
+  if (m_partMode) refreshParts();
   refresh();
   SetDirty(false);
+}
+
+// ---- Amplifiers / Cabinets (round D2, 2026-12-12) ------------------------------------------------------------------------
+
+const PartEntry* RigManagerView::PartRow(int row) const {
+  if (row < 0 || row >= (int)m_partRows.size()) return nullptr;
+  const auto it = m_partAt.find(m_partRows[(size_t)row]);
+  return it == m_partAt.end() ? nullptr : &m_parts[it->second];
+}
+
+// Every rig of every library folder (the tree's rig folders, each file once) contributes its amp part or its cabinet part; one
+// entry per distinct profile (RigPartDigest), "Used in" counts the rigs that carry it.
+void RigManagerView::gatherParts() {
+  std::vector<std::string> rigs;
+  std::set<std::string> seen;
+  for (const auto& nd : m_tree)
+    if (!nd.path.empty() && !nd.ir && nd.section == 0)
+      for (auto& p : ListRigFiles(nd.path))
+        if (seen.insert(p).second) rigs.push_back(std::move(p));
+  const bool amp = m_partMode != 2;
+  m_parts = GatherParts(rigs, amp, [&](const std::string& path, PartFields& f) {
+    const auto& r = m_engine.Info(path);
+    auto str = [&](int id) { const auto it = r.str.find(id); return it == r.str.end() ? std::string() : it->second; };
+    f.digest = amp ? r.ampDigest : r.cabDigest;
+    f.name = amp ? r.ampName : r.cabName;
+    f.manufacturer = amp ? str(0x15) : str(0x25);
+    f.model = amp ? str(0x18) : str(0x2A);
+    if (!amp) f.speaker = str(0x2D);
+    f.profiledBy = r.author;
+    f.gain = r.gain;
+    f.category = r.category;
+    return true;
+  });
+  SortParts(m_parts);
+}
+
+void RigManagerView::refreshParts() {
+  m_partRows.clear();
+  m_partAt.clear();
+  std::vector<std::string> words;
+  {
+    std::string w;
+    for (char c : lower(m_search) + " ") { if (c == ' ') { if (!w.empty()) words.push_back(w); w.clear(); } else w += c; }
+  }
+  for (size_t i = 0; i < m_parts.size(); ++i) {
+    const PartEntry& e = m_parts[i];
+    if (!PartMatchesFilter(e, m_partFilter)) continue;
+    if (!m_partGroup.empty() && PartGroup(e) != m_partGroup) continue;
+    const std::string hay = lower(e.name + " " + e.manufacturer + " " + e.model + " " + e.speaker + " " + e.profiledBy);
+    bool all = true;
+    for (const auto& w : words) if (hay.find(w) == std::string::npos) { all = false; break; }
+    if (!all) continue;
+    m_partRows.push_back(e.rigPath);
+    m_partAt.emplace(e.rigPath, i);
+  }
+  m_scroll = std::max(0, std::min(m_scroll, (int)m_partRows.size() - visibleRows()));
+  if (m_sel >= (int)m_partRows.size()) m_sel = (int)m_partRows.size() - 1;
+}
+
+void RigManagerView::selectSection(int section, const std::string& group) {
+  const bool same = m_partMode == section;
+  m_irMode = false;
+  m_partMode = section;
+  m_partGroup = group;
+  if (!same) m_partFilter = 0;
+  m_scroll = 0;
+  m_sel = -1;
+  m_lastClickRow = -2;
+  rebuildTree();        // gathers, and opens this section's group rows
+  refreshParts();
+  m_note.clear();
+  SetDirty(false);
+}
+
+void RigManagerView::TestSelectSection(int section, const std::string& group) {
+  if (section == 0) { m_partMode = 0; m_irMode = false; rebuildTree(); refresh(); SetDirty(false); }
+  else selectSection(section, group);
+}
+
+// The loaded rig with only its amp (or cabinet) replaced by the entry's: stomps, EQ, effects and the other part stay; the result
+// plays as an unsaved rig (RackEngine::UseRigPart). The arrows call it for every row, so each try replaces the previous one.
+void RigManagerView::usePartRow(int row) {
+  const PartEntry* e = PartRow(row);
+  if (!e) return;
+  m_sel = row;
+  const bool ok = m_partMode == 1 ? m_engine.UseRigPart(e->rigPath, true) : useCabinetFrom(e->rigPath);
+  m_note = ok ? std::string(m_partMode == 1 ? "amp: " : "cabinet: ") + e->name + " (unsaved, STORE keeps it)" : "not used: load a rig first";
+  SetDirty(false);
+}
+
+void RigManagerView::showPartMenu(int row, float x, float y) {
+  if (!PartRow(row)) return;
+  m_menuRow = row;
+  m_menu.Clear();
+  m_menu.AddItem(new IPopupMenu::Item(m_partMode == 1 ? "Use this amp" : "Use this cabinet", IPopupMenu::Item::kNoFlags, 201));
+  m_menu.SetFunction([this](IPopupMenu* menu) {
+    const IPopupMenu::Item* it = menu->GetChosenItem();
+    if (it && it->GetTag() == 201) usePartRow(m_menuRow);
+  });
+  GetUI()->CreatePopupMenu(*this, m_menu, x, y);
+}
+
+void RigManagerView::drawPartList(IGraphics& g) {
+  const FirmwareUi& fw = m_engine.Firmware();
+  const IRECT lr = listRect();
+  const float hy = lr.T - kColH;
+  struct PC { const char* label; float w; };
+  static const PC kAmpCols[] = {{"Name", 0.26f}, {"Manufacturer", 0.18f}, {"Model", 0.18f}, {"Gain", 0.08f}, {"Used in", 0.10f}, {"Profiled by", 0.20f}};
+  static const PC kCabCols[] = {{"Name", 0.26f}, {"Manufacturer", 0.16f}, {"Model", 0.16f}, {"Speaker", 0.16f}, {"Used in", 0.10f}, {"Profiled by", 0.16f}};
+  const PC* cols = m_partMode == 1 ? kAmpCols : kCabCols;
+  const IText head(12.f, kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle);
+  const IText txt(13.f, kText, "Roboto-Regular", EAlign::Near, EVAlign::Middle);
+  const IText dim(12.f, kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle);
+  float cx = lr.L;
+  for (int k = 0; k < 6; ++k) {
+    const IRECT hr(cx, hy, cx + lr.W() * cols[k].w, lr.T);
+    g.DrawText(head, cols[k].label, hr.GetHPadded(-6.f));
+    cx = hr.R;
+  }
+  const PartEntry* cur = nullptr;
+  {   // the amp / cabinet of the loaded rig
+    const auto& ri = m_engine.Info(m_engine.Settings().rigPath);
+    const std::string& d = m_partMode == 1 ? ri.ampDigest : ri.cabDigest;
+    for (const auto& e : m_parts) if (!d.empty() && e.key == d) { cur = &e; break; }
+  }
+  const int n = visibleRows();
+  for (int i = 0; i < n && m_scroll + i < (int)m_partRows.size(); ++i) {
+    const int row = m_scroll + i;
+    const PartEntry* e = PartRow(row);
+    if (!e) continue;
+    const IRECT rr(lr.L, lr.T + i * kRowH, lr.R, lr.T + (i + 1) * kRowH);
+    const bool isCur = e == cur;
+    g.FillRect(isCur ? kCur : row == m_sel ? kSel : (row % 2 ? kRowAlt : kBack), rr);
+    if (isCur) g.FillRect(kAccent, IRECT(rr.L, rr.T, rr.L + 3, rr.B));
+    std::string gain = e->gain >= 0 ? fw.formatValue("Stack/Amp/Gain", e->gain) : std::string();
+    const std::string cells[6] = {e->name, e->manufacturer, e->model, m_partMode == 1 ? gain : e->speaker,
+                                  std::to_string(e->usedIn) + (e->usedIn == 1 ? " rig" : " rigs"), e->profiledBy};
+    float c0 = lr.L;
+    for (int k = 0; k < 6; ++k) {
+      const IRECT cell(c0, rr.T, c0 + lr.W() * cols[k].w, rr.B);
+      g.PathClipRegion(cell);
+      g.DrawText(k == 0 ? txt : IText(12.f, isCur ? kText : kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle), cells[k].c_str(), cell.GetHPadded(-6.f));
+      g.PathClipRegion();
+      c0 = cell.R;
+    }
+  }
+  if (m_partRows.empty())
+    g.DrawText(IText(14.f, kDim, "Roboto-Regular", EAlign::Center, EVAlign::Middle),
+               m_parts.empty() ? "No rigs in the library folders yet" : "Nothing matches the filter or the search", lr);
+  (void)dim;
+}
+
+// Test driver: press on `row` of the list, move past the drag threshold, release at (x, y) (window coordinates).
+bool RigManagerView::TestDragTo(int row, float x, float y) {
+  const IRECT lr = listRect();
+  const int vis = row - m_scroll;
+  if (row < 0 || row >= (int)shownRows().size() || vis < 0 || vis >= visibleRows()) return false;
+  const float rx = lr.L + kStarW + 40.f, ry = lr.T + (float)vis * kRowH + kRowH / 2.f;
+  IMouseMod m;
+  OnMouseDown(rx, ry, m);
+  OnMouseDrag(rx + 20.f, ry + 4.f, 20.f, 4.f, m);
+  OnMouseDrag(x, y, x - rx - 20.f, y - ry - 4.f, m);
+  OnMouseUp(x, y, m);
+  return true;
 }
 
 // ---- columns -----------------------------------------------------------------------------------------------------------

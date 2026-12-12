@@ -2,6 +2,7 @@
 // A/B compare (PanelModel::SetCompare), the slots an effect may be dragged into (RackEngine::SlotAccepts) and the rig
 // listing behind the library search (ListRigFiles). Type-in values and the drag itself need firmware data: rack_e2e / the Mac.
 #include "panel/ClickMenus.h"
+#include "panel/DropTargets.h"
 #include "panel/Kipr.h"
 #include "panel/PanelModel.h"
 #include "panel/RackEngine.h"
@@ -142,6 +143,48 @@ int main() {
   const auto files = ListRigFiles(dir.string());
   CHECK(files.size() == 2 && fs::path(files[0]).filename() == "A.krig" && fs::path(files[1]).filename() == "b.kipr");
   fs::remove_all(dir);
+
+  // ---- round D2 (2026-12-12): drop targets on the rack panel (panel/DropTargets.h). What each kind does where:
+  CHECK(ActionFor(DropTarget::RigName, DropKind::Rig) == DropAction::LoadRig);
+  CHECK(ActionFor(DropTarget::BrowseKnob, DropKind::Rig) == DropAction::LoadRig);
+  CHECK(ActionFor(DropTarget::AmpKey, DropKind::Rig) == DropAction::UseAmp && ActionFor(DropTarget::ChainAmp, DropKind::Rig) == DropAction::UseAmp);
+  CHECK(ActionFor(DropTarget::CabKey, DropKind::Rig) == DropAction::UseCab);
+  CHECK(ActionFor(DropTarget::PerfSlot, DropKind::Rig) == DropAction::StoreSlot);
+  CHECK(ActionFor(DropTarget::AmpKey, DropKind::Amp) == DropAction::UseAmp && ActionFor(DropTarget::CabKey, DropKind::Cab) == DropAction::UseCab);
+  CHECK(ActionFor(DropTarget::CabKey, DropKind::Ir) == DropAction::LoadIrAsCab);
+  CHECK(ActionFor(DropTarget::AmpKey, DropKind::Ir) == DropAction::LoadIrAsCab && ActionFor(DropTarget::ChainAmp, DropKind::Ir) == DropAction::LoadIrAsCab);   // owner 4:18 AM: the wrong spot
+  // refused: a cabinet on AMP, an amp on CABINET, an amp / cabinet / IR on the rig name, BROWSE or a PERFORM slot, nothing anywhere
+  CHECK(ActionFor(DropTarget::AmpKey, DropKind::Cab) == DropAction::None && ActionFor(DropTarget::CabKey, DropKind::Amp) == DropAction::None);
+  for (DropKind k : {DropKind::Amp, DropKind::Cab, DropKind::Ir})
+    for (DropTarget t : {DropTarget::RigName, DropTarget::BrowseKnob, DropTarget::PerfSlot}) CHECK(ActionFor(t, k) == DropAction::None);
+  for (DropTarget t : {DropTarget::None, DropTarget::RigName, DropTarget::AmpKey, DropTarget::CabKey, DropTarget::PerfSlot}) CHECK(ActionFor(t, DropKind::None) == DropAction::None);
+  {   // the hit test: a made-up geometry in the panel's design units
+    DropGeometry g;
+    g.rigName = {100, 100, 300, 130}; g.chainAmp = {200, 60, 260, 75}; g.ampKey = {400, 50, 440, 80}; g.cabKey = {500, 50, 540, 80};
+    g.browseCx = 700; g.browseCy = 200; g.browseR = 25;
+    for (int i = 0; i < 5; ++i) g.perfSlot[i] = {100.f + 80.f * i, 200, 170.f + 80.f * i, 245};
+    // the LCD-dependent targets only exist while their page is showing
+    CHECK(HitDropTarget(g, DropKind::Rig, 150, 115).target == DropTarget::None);
+    CHECK(HitDropTarget(g, DropKind::Rig, 230, 65).target == DropTarget::None);
+    CHECK(HitDropTarget(g, DropKind::Rig, 120, 220).target == DropTarget::None);
+    g.rigNameOn = g.chainOn = true;
+    CHECK(HitDropTarget(g, DropKind::Rig, 150, 115).target == DropTarget::RigName);
+    CHECK(HitDropTarget(g, DropKind::Rig, 230, 65).target == DropTarget::ChainAmp);
+    CHECK(HitDropTarget(g, DropKind::Ir, 150, 115).target == DropTarget::None);            // an IR on the rig name: nothing
+    CHECK(HitDropTarget(g, DropKind::Ir, 230, 65).target == DropTarget::ChainAmp);         // on the amp box: the cabinet IR
+    g.perfOn = true;
+    for (int i = 0; i < 5; ++i) {
+      const DropHit h = HitDropTarget(g, DropKind::Rig, 130.f + 80.f * i, 220);
+      CHECK(h.target == DropTarget::PerfSlot && h.slot == i);
+    }
+    CHECK(HitDropTarget(g, DropKind::Amp, 130, 220).target == DropTarget::None);
+    CHECK(HitDropTarget(g, DropKind::Rig, 700, 215).target == DropTarget::BrowseKnob);
+    CHECK(HitDropTarget(g, DropKind::Rig, 700, 240).target == DropTarget::None);           // outside the knob's radius
+    CHECK(HitDropTarget(g, DropKind::Rig, 420, 60).target == DropTarget::AmpKey && HitDropTarget(g, DropKind::Cab, 420, 60).target == DropTarget::None);
+    CHECK(HitDropTarget(g, DropKind::Cab, 520, 60).target == DropTarget::CabKey && HitDropTarget(g, DropKind::Amp, 520, 60).target == DropTarget::None);
+    CHECK(HitDropTarget(g, DropKind::Rig, 20, 20).target == DropTarget::None);             // anywhere else: nothing
+    CHECK(HitDropTarget(g, DropKind::None, 420, 60).target == DropTarget::None);
+  }
 
   std::printf(g_fail ? "rack_ui_test: %d FAILED\n" : "rack_ui_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;

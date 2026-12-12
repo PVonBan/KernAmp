@@ -113,6 +113,12 @@ public:
   void MenuRequested(kernamp::RackMenu what, int arg, float x, float y) override;   // the rig menu on the LCD's rig name
   void ChainDropped(int from, int to) override;                         // drag between LCD chain boxes: move / swap the effects
   void KnobTextEntered(kernamp::RackKnob k, const char* text) override;    // right-click a knob > Enter value...
+  std::string DropOnRack(const kernamp::DropHit& hit, kernamp::DropKind kind, const std::string& path) override;   // round D2: library drops
+  // Round D2: the library's place in the window ("docked" / "overlay" / "hidden"); the window grows by kLibraryDockH design units
+  // while it is docked. Saved in config.json for new instances.
+  void SetLibraryView(const std::string& mode);
+  float DesignHeight() const;   // the layout's height in design units: PLUG_HEIGHT, plus the dock when docked
+  static constexpr float kLibraryDockH = 400.f;
   void ToggleRigManager();
   void ToggleDspInfo();
   void ImportKaos(const std::string& kaosPath);   // the "Import kaos.bin..." step without the file dialog
@@ -178,6 +184,9 @@ private:
   void ShowPerformMenu(float x, float y);
   std::vector<std::string> mRecentRigs;   // most recent first, up to 8 (rig menu)
   std::string mRecentSeen;
+  std::string mLibPrev = "docked";   // the mode the Rig Manager button brings back from "hidden"
+  void ApplyLibraryView();
+  void ShowLibrary();
   void ShowModuleMenu(kernamp::RackButton b);
   std::vector<std::string> mRigMenuPaths;   // tag = index into this
   void UpdateStatusText();

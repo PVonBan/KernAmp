@@ -30,6 +30,8 @@
 // Threading: UI thread only (it calls RackEngine's UI-side functions).
 #pragma once
 
+#include "DropTargets.h"
+#include "PartLibrary.h"
 #include "RackEngine.h"
 #include "RigLibrary.h"
 #include "../IrConvolver.h"
@@ -37,6 +39,7 @@
 #include "IControl.h"
 #include "IGraphicsPopupMenu.h"
 
+#include <chrono>
 #include <functional>
 #include <map>
 #include <set>
@@ -57,6 +60,13 @@ struct LibraryHost {
   std::function<bool()> auditioning;
   std::function<std::string()> getColumns;                      // visible column keys, ',' joined ("" = the default set)
   std::function<void(const std::string&)> setColumns;
+  // Round D2 (2026-12-12): dragging out of the library onto the rack panel (docked under it). dropBegin / dropMove (window
+  // coordinates) / dropCancel light the targets; dropEnd returns what the drop did ("" = no target under the pointer).
+  std::function<void(DropKind)> dropBegin;
+  std::function<void(float, float)> dropMove;
+  std::function<std::string(float, float, DropKind, const std::string&)> dropEnd;
+  std::function<void()> dropCancel;
+  std::function<void()> requestHide;                            // the close button / Esc: the plug-in decides (docked: hidden)
 };
 
 class RigManagerView : public iplug::igraphics::IControl {
@@ -70,6 +80,14 @@ class RigManagerView : public iplug::igraphics::IControl {
   void TestAddFolder(const std::string& dir) { addFolderPath(dir); }
   void TestSelectFolder(const std::string& dir) { selectFolder(dir); }
   bool TestDrag(int row, const std::string& folder, bool alt);
+  // Round D2: the UI test driver drags a row (any section) to a point in the window, through the real mouse handlers.
+  bool TestDragTo(int row, float x, float y);
+  void TestSelectSection(int section, const std::string& group);   // 0 rigs (the folder shown), 1 amplifiers, 2 cabinets
+  int PartMode() const { return m_partMode; }
+  int PartRowCount() const { return (int)m_partRows.size(); }
+  int PartCount() const { return (int)m_parts.size(); }
+  const PartEntry* PartRow(int row) const;
+  void TestUsePartRow(int row) { usePartRow(row); }
   int RigRowCount() const { return (int)m_rows.size(); }
   std::string RigRowPath(int row) const { return row >= 0 && row < (int)m_rows.size() ? m_rows[(size_t)row] : std::string(); }
   const std::string& Note() const { return m_note; }
@@ -143,7 +161,7 @@ class RigManagerView : public iplug::igraphics::IControl {
   void handleDropped(const std::vector<const char*>& paths);
   iplug::igraphics::IRECT clearIrRect() const;
   iplug::igraphics::IRECT addIrRect() const;
-  const std::vector<std::string>& shownRows() const { return m_irMode ? m_irRows : m_rows; }
+  const std::vector<std::string>& shownRows() const { return m_irMode ? m_irRows : m_partMode ? m_partRows : m_rows; }
   mutable std::map<std::string, kernamp::WavInfo> m_irInfo;   // header data of the IR files shown (read lazily)
   LibraryHost m_host;
   std::set<int> m_hiddenCols;                                // table indices; empty until the user chooses
@@ -151,7 +169,24 @@ class RigManagerView : public iplug::igraphics::IControl {
   bool m_irMode = false;                                     // the list shows the IR folder, not rigs
   std::string m_irFolder;
   std::vector<std::string> m_irRows;
-  bool m_dragIr = false;                     // index into m_tree, -1 outside
+  bool m_dragIr = false;
+  // Amplifiers / Cabinets sections (round D2): the entries gathered from the rigs of every library folder (PartLibrary), the
+  // filter chip and group in force, and the rows shown (an entry's first rig path; unique)
+  int m_partMode = 0;                                        // 0 off, 1 amplifiers, 2 cabinets
+  int m_partFilter = 0;
+  std::string m_partGroup;
+  std::vector<PartEntry> m_parts;
+  std::vector<std::string> m_partRows;
+  std::map<std::string, size_t> m_partAt;                    // row path -> index into m_parts
+  std::chrono::steady_clock::time_point m_lastClickAt{};
+  int m_lastClickRow = -2;
+  void gatherParts();                                        // rescans every rig folder of the tree
+  void refreshParts();                                       // filter + group + search -> m_partRows
+  void selectSection(int section, const std::string& group);
+  void usePartRow(int row);                                  // swaps the loaded rig's amp / cabinet
+  void showPartMenu(int row, float x, float y);
+  void drawPartList(iplug::igraphics::IGraphics& g);
+  DropKind dragKind() const { return m_dragIr ? DropKind::Ir : m_partMode == 1 ? DropKind::Amp : m_partMode == 2 ? DropKind::Cab : DropKind::Rig; }
   std::set<std::string> m_marked;
   int m_anchor = -1;
   iplug::igraphics::IPopupMenu m_menu;

@@ -1,0 +1,101 @@
+# KernAmp UI test, Round D2 (2026-12-12): the docked library, drop targets on the rack, the Amplifiers / Cabinets sections.
+# @SCRATCH@ = scratch folder made by m1_ui.sh (3 rigs copied from the firmware's own Rigs in A, B empty, two generated IRs in IR).
+waitready
+wait 4000
+mode 2
+wait 2500
+libview docked
+wait 800
+dump e00_docked
+rmaddfolder @SCRATCH@/A
+rmaddfolder @SCRATCH@/B
+rmfolder @SCRATCH@/A
+wait 500
+dump e01_rigs
+# --- the three views: hidden, overlay, docked again (window size in the dumps)
+libview hidden
+dump e02_hidden
+libview overlay
+dump e03_overlay
+libview docked
+dump e04_docked_again
+# --- drag a rig onto the LCD rig name = load it; onto BROWSE = load it
+dropdrag 0 rigname
+wait 2500
+dump e10_rig_on_name
+dropdrag 1 browse
+wait 2500
+dump e11_rig_on_browse
+# --- a rig onto AMPLIFIER / the chain amp box = amp only; onto CABINET = cabinet only
+dropdrag 2 amp
+wait 2500
+dump e12_rig_on_amp
+dropdrag 0 chainamp
+wait 2500
+dump e13_rig_on_chainamp
+dropdrag 1 cab
+wait 2500
+dump e14_rig_on_cab
+# --- a drop on nothing does nothing
+dropdrag 0 nowhere
+wait 600
+dump e15_nowhere
+# --- the Amplifiers and Cabinets sections
+section 1
+wait 800
+dump e20_amps
+section 1 By manufacturer
+wait 400
+dump e21_amps_by_maker
+section 2
+wait 800
+dump e22_cabs
+section 2 By speaker
+wait 400
+dump e23_cabs_by_speaker
+section 1
+wait 600
+usepart 0
+wait 2500
+dump e24_use_amp
+dropdrag 1 amp
+wait 2500
+dump e25_amp_on_amp
+dropdrag 1 cab
+wait 400
+dump e26_amp_on_cab_refused
+section 2
+wait 600
+dropdrag 1 cab
+wait 2500
+dump e27_cab_on_cab
+usepart 0
+wait 2500
+dump e28_use_cab
+# --- an IR from the library onto CABINET, and a .wav from the Finder onto CABINET / AMPLIFIER
+irfolder @SCRATCH@/IR
+wait 500
+dropdrag 0 cab
+wait 1200
+dump e30_ir_on_cab
+dropdrag 1 amp
+wait 1200
+dump e31_ir_on_amp_is_cab_ir
+dropwav cab @SCRATCH@/IR/ir_a.wav
+wait 1200
+dump e32_wav_on_cab
+dropwav nowhere @SCRATCH@/IR/ir_b.wav
+wait 600
+dump e33_wav_nowhere
+# --- a rig onto a PERFORM slot (Perform mode)
+rmfolder @SCRATCH@/A
+wait 500
+mode 3
+wait 1500
+dropdrag 0 perf2
+wait 2500
+dump e40_rig_on_slot
+mode 2
+wait 800
+libview docked
+dump e50_end
