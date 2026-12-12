@@ -74,6 +74,30 @@ scratch folder. Branch from `release/2026-12-11`, merge back at the end (merge o
    Amplifiers / Cabinets sections (item 3): yes; (6) arrow keys audition amps / cabinets on the current rig: yes. All of
    round D2 is approved: build items 1-4.
 
+## Round D3 (Sonnet), after D2: Signal Chain tab in the dock (owner approved 2026-12-12 6:06 AM, Hub board KernAmpChain)
+1. The dock's top row is the shared DCI bar (dci-core DESIGN_GUIDE.md "Layout and hierarchy" 1 and board UI1): fold, undo /
+   redo | previous / rig name (number, `*` when edited) / next, favourite, library, centred | A/B, readout, OUT, Save, menu,
+   zoom as one menu (compact form, so the rig group stays centred), bypass. The bottom bar's Size... goes (zoom lives here).
+   Family tokens and type: Barlow, dark base, 13 pt letter-spaced group titles, 4-point grid, KernAmp accent blue.
+2. Tabs Library | Signal Chain under the bar; Overlay / Docked / Hidden on the right of the tab row.
+3. Chain strip in signal order, three sections set apart by space and their own tint: Stomps A-D (cool blue), Stack AMP / EQ
+   / CAB (warm), Effects X / MOD / DLY / REV (green), arrows between. Chips: effect-type colour bar, slot name, an on / off
+   switch (position + colour), name on up to two lines; empty slots dashed "+ Add". Selected chip: accent outline and a
+   pointer to its editor; the editor takes the section's tint.
+4. Left column follows the selected chip: Effects browser (categories in firmware colours, search) for stomp / effect slots,
+   Amplifiers for AMP, Cabinets for CAB (gathered as in D2). Click or arrow keys try one on this rig, Enter keeps, Esc goes
+   back; drag onto a chip works (accepting chips light up; DLY / REV take only their types); drag a chip out empties it;
+   chip onto chip swaps; one UNDO step each.
+5. Editor: every parameter of the slot on one page (from the firmware's definitions), knobs per the guide's control rules
+   (label above, arc from origin / centre for bipolar, value box below, double-click reset, right-click type a value).
+   Stomp / effect header: type menu, On, Copy, Paste, Reset to rig, Save preset... (own effect presets in a folder next to
+   the rigs, listed in the browser). Amp header: "AMP IN THIS RIG" menu, On, Reset, Save amp..., ⋯ (Copy / Paste). Cabinet
+   header: Kemper cabinet / IR file switch, "CAB IN THIS RIG" menu, On, Reset, Save cab..., ⋯; then Volume, High Shift,
+   Low Shift, Character, the cabinet's details from the rig, Pure Cabinet, drop a .wav for an IR (in place, not copied).
+6. Rack stomp keys (and Edit... in their menus) select the slot in this tab when the dock is open.
+7. Tests and delivery as D2: rack_ui_test / library tests for the new logic (no firmware), UI driver steps with dumps,
+   identity gate unchanged, install on the M1, hand-off line, items added to docs/CHECKLIST.md.
+
 ## Later rounds
 Windows build and test, then Linux (iPlug2 Linux branch time-boxed first), then maintenance (firmware version table,
 dsp56300 resync, firmware-free regression test). Contribution PR 4 (click menus and approved UI) after the owner's
