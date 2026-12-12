@@ -133,3 +133,17 @@ hand check.
   the compile spike above; the DSP thread not yet tried in a real host; remaining peripheral cost (EsxiClock::exec,
   Esai::execTX / execRX, isInterruptMasked, ~8 % in the M1 profile). Next: the later rounds (Windows build, Linux,
   maintenance). Starter: repos: PVonBan/KernAmp branch release/2026-12-11, PVonBan/dci-core, PVonBan/dci-recorder8.
+- 2026-12-12, round D2 (Sonnet), 4:27-5:15 AM ET. Done (M1, branch `round-d2`, merged into `release/2026-12-11`; no engine change, identity-gate
+  MD5s unchanged, rack_e2e 262 passed / 1 failed = the known CC 17 0): (1) docked Rig Manager under the rack in the same
+  window (1400 x 840), toggle overlay / docked / hidden (status-bar menu, Rig Manager button, `libraryView` in config.json,
+  docked default); (2) drag and drop onto the rack: rig onto rig name / BROWSE = load, onto AMPLIFIER / chain amp box = amp
+  only, onto CABINET = cabinet only, onto a PERFORM slot = store; IR (list or Finder .wav) onto CABINET, AMPLIFIER or the amp
+  box = cabinet IR in place; targets light up orange, a drop elsewhere does nothing; (3) Amplifiers / Cabinets sections
+  (343 amps / 317 cabinets in the owner's library, "Used in", filters, groups, double-click / right-click Use / drag / arrow
+  keys); (4) tests: `rack_ui_test` drop matrix + hit test, `part_library_test` (new), UI script `round_d2.txt` (every drop,
+  sections, refused drops, view modes, window 1400 x 840) run on the App; installed on the M1. Decisions: library sits below
+  the bottom bar (the rack and bar stay put); the "cab box" target is the CABINET key only (the chain row has no cab box);
+  "Profiled by" = rig author tag; gain filter Clean < 0.25, Crunch < 0.55, High Gain above (of 16383), Bass = rig category 2;
+  groups are sub-rows under each section. Open: the Finder .wav drop and the window grow in a real host (Studio One) are
+  untested by hand (the driver simulates the drop with the last hover point); see docs/CHECKLIST.md "Round D2". Next: the
+  later rounds. Starter: repos: PVonBan/KernAmp branch release/2026-12-11, PVonBan/dci-core, PVonBan/dci-recorder8.

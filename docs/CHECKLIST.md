@@ -16,6 +16,15 @@ Tick each; note anything that fails with what you clicked. Rounds add their item
 - [ ] Knob right-click: Reset to the rig's value, Enter value... (type "3.5" on a soft knob, "-6 dB" on a volume).
 - [ ] A/B compare: the sound goes back to the stored rig, the LCD edit mark clears; any edit ends the compare and keeps your changes.
 
+## Round D2: docked library, drop on the rack, Amplifiers / Cabinets (2026-12-12, to hand-check)
+- [ ] New instance: the Rig Manager sits under the rack in the same window (window 1400 x 840 at 100 %). Status-bar menu "Library: docked / overlay / hidden" and the Rig Manager button switch; the choice stays after closing and reopening.
+- [ ] Docked: resize the window by the corner: the whole thing (rack + library) scales together; the rack looks as before.
+- [ ] Drag a rig from the list: while dragging, the targets that take it light up (orange): LCD rig name, BROWSE, AMPLIFIER, the amp box in the LCD chain, CABINET, and the five PERFORM slots in Perform mode. Drop on the rig name or BROWSE: the rig loads. On AMPLIFIER or the chain amp box: its amp only. On CABINET: its cabinet only (an IR in use is switched off). On a PERFORM slot: stored there (one Trash copy of the old performance). Drop anywhere else: nothing happens.
+- [ ] Drag an IR from the IR list, and a .wav from Finder, onto CABINET: "cabinet: <name> (Kemper cabinet off)", the Finder file is not copied. The same onto AMPLIFIER or the chain amp box does the same.
+- [ ] Library tree: Rigs / Amplifiers / Cabinets / Impulse Responses. Amplifiers and Cabinets list one row per distinct profile from all library folders with "Used in n rigs"; columns name / manufacturer / model / gain / used in / profiled by; the Clean / Crunch / High Gain / Bass chips; "By manufacturer" / "By speaker" sub-rows.
+- [ ] Amplifiers: double-click, right-click "Use", or drag onto AMPLIFIER: only the amp changes (unsaved rig, STORE keeps it). Same for Cabinets on CABINET. The Up / Down arrows in the list audition each amp / cabinet on the current rig. A cabinet dragged onto AMPLIFIER (or an amp onto CABINET) is refused.
+- [ ] Finder .wav drop on CABINET on macOS (the pointer position comes from the last hover over the panel): try it; the M1 UI driver only simulates it.
+
 ## Drag and drop (now)
 - [ ] LCD chain: drag one effect box onto another: they swap (onto an empty box: it moves); one UNDO puts them back. DLY / REV boxes refuse other types.
 - [ ] Rig Manager open: drag an IR from the IR list onto CABINET: "IR loaded", the Kemper cabinet switches off; "Kemper Cabinet" puts it back.
