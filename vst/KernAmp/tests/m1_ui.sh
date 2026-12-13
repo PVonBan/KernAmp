@@ -51,12 +51,22 @@ cp "$W/config.before.json" "$CFG" && echo "owner config.json restored"
 echo "--- app.log"; head -20 ui/app.log
 echo "--- dumps"
 ls ui | head -60
-for f in ui/d*.txt ui/e*.txt; do echo "## $f"; grep -E "^(window|lib\.|tooltip|menu|ir\.|rig\.back|morph|rm\.note|rm\.rows|rig |status|error|lcd.home|lcd.title|latency|dspthread|audio\.)|^\[|^  " "$f" | head -24; done 2>/dev/null | head -700
+for f in ui/f*.txt; do awk -v n="$(basename $f .txt)" '
+/^window/{w=$2"x"$3} /^dock\.tab/{d=$2"/"$4" ov"$6" bp"$10" gain"$12" z"$14} /^bar\.rig/{r=$0; sub(/^bar\.rig [0-9]+ \| /,"",r)} /^chain:/{c=$0; sub(/ presetDir.*/,"",c)}
+/^chip /{split($0,a,"\""); ch=ch" "$2 a[2] ($0 ~ /on=1/ ? "+" : "-")} /^control /{k++} /^lcd\.popup/{p=$0} /^error/{e=$0}
+END{printf "%s w=%s %s | %s | %s |%s | ctl=%d %s %s\n", n,w,d,r,c,ch,k,p,e}' "$f"; done 2>/dev/null
 for f in ui/rmdrag.txt ui/pick.txt ui/dropdrag.txt ui/dropwav.txt; do [ -f $f ] && { echo "## $f"; cat $f; }; done
 if [ "$INSTALL" = yes ]; then
   for p in "$APP:$HOME/Applications/KernAmp.app" "$V3:$HOME/Library/Audio/Plug-Ins/VST3/KernAmp.vst3"; do
     s=${p%%:*}; d=${p#*:}
     rm -rf "$d.new"; cp -R "$s" "$d.new" && rm -rf "$d" && mv "$d.new" "$d" && echo "installed $d"
   done
+fi
+if [ "$INSTALL" = yes ]; then   # an installer zip: App + VST3 (ad-hoc signed, arm64), copied to the owner's Desktop/Installers when the runner may write there
+  SHA=$(git -C "$W/src" rev-parse --short HEAD 2>/dev/null || echo build)
+  Z="$W/dist/KernAmp-D3-$SHA-macOS-arm64.zip"; rm -rf "$W/dist"; mkdir -p "$W/dist/pkg"
+  cp -R "$APP" "$V3" "$W/dist/pkg/" && printf 'KernAmp (round D3, %s), arm64, ad-hoc signed.\nCopy KernAmp.vst3 to ~/Library/Audio/Plug-Ins/VST3/ and KernAmp.app to Applications.\nIf macOS blocks them: xattr -dr com.apple.quarantine <the file>.\nThe firmware (kaos.bin) is not included: use Import kaos.bin... in the plug-in.\n' "$SHA" > "$W/dist/pkg/README.txt" \
+    && (cd "$W/dist/pkg" && ditto -c -k . "$Z" 2>/dev/null || zip -qry "$Z" .) && echo "installer $Z $(du -h "$Z" | cut -f1)"
+  mkdir -p "$HOME/Desktop/Installers" 2>/dev/null; cp "$Z" "$HOME/Desktop/Installers/" 2>/dev/null && echo "copied to Desktop/Installers" || echo "NOT copied to Desktop/Installers (no permission for the runner)"
 fi
 echo "done $(TZ=America/New_York date '+%-I:%M %p ET')"

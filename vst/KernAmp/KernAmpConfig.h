@@ -42,6 +42,7 @@ struct Config {
     // Round D2 (2026-12-12): where the Rig Manager library shows -- "docked" (below the rack in the same window, the default for
     // new instances), "overlay" (over the rack panel, toggled by the Rig Manager button) or "hidden"
     std::string libraryView = "docked";
+    std::string dockTab = "library";   // round D3 (2026-12-12): the dock's tab: "library" or "chain" (Signal Chain)
     std::string rigLocations;   // folders the user added to the Rig Manager library, joined by '|' (panel/RigLibrary.h)
 };
 

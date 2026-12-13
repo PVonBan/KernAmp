@@ -329,9 +329,9 @@ const Module kRigModules[] = {Module::Input, Module::StompA, Module::StompB, Mod
                               Module::Eq, Module::Cab, Module::X, Module::Mod, Module::Delay, Module::Reverb};
 }
 
-bool RackEngine::Copy() {
+bool RackEngine::Copy() { return CopyModule(m_panel.OpenModule()); }
+bool RackEngine::CopyModule(Module open) {
   using T = ArmDisplay::UiText;
-  const Module open = m_panel.OpenModule();
   Clip c;
   auto take = [&](Module m) {
     std::vector<int> v;
@@ -355,16 +355,16 @@ bool RackEngine::Copy() {
   return true;
 }
 
-bool RackEngine::CanPaste() const {
+bool RackEngine::CanPaste() const { return CanPasteModule(m_panel.OpenModule()); }
+bool RackEngine::CanPasteModule(Module open) const {
   if (m_clip.kind == ClipKind::None || !m_haveRig) return false;
-  const Module open = m_panel.OpenModule();
   return open == Module::Count ? m_clip.kind == ClipKind::Rig : kindOf(open) == m_clip.kind;
 }
 
-bool RackEngine::Paste() {
+bool RackEngine::Paste() { return PasteModule(m_panel.OpenModule()); }
+bool RackEngine::PasteModule(Module open) {
   using T = ArmDisplay::UiText;
-  if (!CanPaste()) return false;
-  const Module open = m_panel.OpenModule();
+  if (!CanPasteModule(open)) return false;
   std::vector<std::pair<int, int>> w;
   auto put = [&](Module dst, const std::vector<int>& vals) {
     const auto unit = m_panel.ModuleUnit(dst);
@@ -684,6 +684,7 @@ void RackEngine::DrainWrites(KemperCore& core) {
 
 void RackEngine::ShowKnobValue(const std::string& label, const std::string& value) {
   m_panel.ShowPopup(label, value);
+  m_lastKnob = label + " " + value;
   m_popupUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
 }
 
@@ -3102,6 +3103,112 @@ float RackEngine::ButtonLight(RackButton b) const {
     }
     default: return 0.f;   // functions not wired yet stay dark
   }
+}
+
+
+// ---- Round D3 (2026-12-12): the Signal Chain tab ---------------------------------------------------------------------------
+
+bool RackEngine::CaptureEffect(Module m, int& type, std::vector<std::pair<int, int>>& values) const {
+  if (!m_haveRig || kindOf(m) != ClipKind::Stomp) return false;
+  const auto unit = m_panel.ModuleUnit(m);
+  type = m_panel.SlotType(m);
+  if (unit.empty() || type <= 0) return false;
+  const int nOn = m_panel.EnableNrpn(m);
+  values.clear();
+  for (size_t k = 1; k < unit.size(); ++k)
+    if (unit[k] != nOn) values.emplace_back((int)k, m_panel.Value(unit[k]));
+  return true;
+}
+
+bool RackEngine::ApplyEffect(Module m, int type, const std::vector<std::pair<int, int>>& values, bool undoable) {
+  if (!m_haveRig || kindOf(m) != ClipKind::Stomp || !SlotAccepts(m, type)) return false;
+  const auto unit = m_panel.ModuleUnit(m);
+  std::vector<std::pair<int, int>> abs;
+  for (const auto& v : values)
+    if (v.first > 0 && (size_t)v.first < unit.size()) abs.emplace_back(unit[(size_t)v.first], v.second);
+  return m_panel.SetSlotTypeEx(m, type, &abs, undoable);
+}
+
+bool RackEngine::TrySlotBegin(Module m) {
+  if (!m_haveRig || kindOf(m) != ClipKind::Stomp) return false;
+  if (m_trySlot.active) TrySlotCancel();
+  m_trySlot.active = true;
+  m_trySlot.module = m;
+  m_trySlot.state = m_panel.SlotSnapshot(m);
+  return true;
+}
+
+bool RackEngine::TrySlotApply(int type, const std::vector<std::pair<int, int>>& values) {
+  if (!m_trySlot.active) return false;
+  m_panel.RestoreSlot(m_trySlot.state);   // each try starts from the slot as it was
+  if (type == 0) return m_panel.SetSlotTypeEx(m_trySlot.module, 0, nullptr, false);
+  return ApplyEffect(m_trySlot.module, type, values, false);
+}
+
+void RackEngine::TrySlotCancel() {
+  if (!m_trySlot.active) return;
+  m_panel.RestoreSlot(m_trySlot.state);
+  m_trySlot = {};
+}
+
+bool RackEngine::TrySlotKeep(int type, const std::vector<std::pair<int, int>>& values) {
+  if (!m_trySlot.active) return false;
+  const Module m = m_trySlot.module;
+  m_panel.RestoreSlot(m_trySlot.state);
+  m_trySlot = {};
+  if (type == 0) return m_panel.SetSlotType(m, 0);
+  return ApplyEffect(m, type, values, true);
+}
+
+bool RackEngine::PartTryBegin() {
+  if (!m_haveRig || m_settings.rigPath.empty()) return false;
+  if (m_partTry.active) return true;
+  m_partTry.active = true;
+  m_partTry.step = rigNow();
+  m_partTry.previewBytes = IsPreviewPath(m_settings.rigPath) ? m_previewBytes : std::vector<uint8_t>();
+  m_partTry.backCount = m_rigBack.size();
+  return true;
+}
+
+bool RackEngine::PartTryUse(const std::string& srcPath, bool amp) {
+  if (!m_partTry.active && !PartTryBegin()) return false;
+  return UseRigPart(srcPath, amp);
+}
+
+void RackEngine::PartTryCancel() {
+  if (!m_partTry.active) return;
+  const RigStep step = m_partTry.step;
+  const std::vector<uint8_t> bytes = m_partTry.previewBytes;
+  const size_t back = m_partTry.backCount;
+  m_partTry = {};
+  if (m_rigBack.size() > back) m_rigBack.resize(back);   // the first try recorded the rig it left; the way back is not an undo step
+  if (IsPreviewPath(step.path) && !bytes.empty()) {
+    // the rig before was an unsaved swap: its bytes are loaded again (a new preview), with the edits it had
+    PreviewRig(bytes);
+    m_rigNavigating = true;
+    m_restoreEdits = true;
+    m_restore = step.edits;
+  } else {
+    rigApplyStep(step);
+  }
+}
+
+void RackEngine::PartTryKeep() { m_partTry = {}; }
+
+bool RackEngine::SaveRigCopy(const std::string& dir, const std::string& name, std::string* written) {
+  if (!CanStore()) return false;
+  if (dir.empty() || m_rigBytes.empty()) return false;
+  std::vector<uint8_t> out;
+  std::string err;
+  std::set<int> drop;
+  std::map<int, std::string> strs = m_stringEdits;
+  if (!name.empty()) strs[1] = name;   // string 1: the rig's name
+  if (!WriteKipr(m_rigBytes, storeValues(), strs, out, err, storeBlobs(drop), drop)) { m_error = "save: " + err; return false; }
+  makeDir(dir);
+  const std::string path = uniquePath(dir, safeName(!name.empty() ? name : rigInfo(m_settings.rigPath).name), ".kipr");
+  if (!writeFile(path, out)) { m_error = "save: cannot write " + path; return false; }
+  if (written) *written = path;
+  return true;
 }
 
 }  // namespace kernamp

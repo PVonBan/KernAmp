@@ -1,0 +1,182 @@
+# KernAmp UI test, Round D3 (2026-12-12): the dock's bar and tabs, the Signal Chain tab.
+# @SCRATCH@ = scratch folder made by m1_ui.sh (3 rigs copied from the firmware's own Rigs in A, B empty, two generated IRs in IR).
+# Window coordinates (the dock's header starts at y = 440; the content at y = 506). The dumps f*.txt carry dock / bar / chain lines.
+waitready
+wait 4000
+mode 2
+wait 2500
+rmaddfolder @SCRATCH@/A
+wait 500
+libview docked
+dock tab chain
+wait 1500
+dump f00_chain_docked
+snap f00
+# --- the bar: items in order, the tab row, the window size (header 66 + content 400 = 906 docked)
+# --- the three modes: overlay (header only, content over the rack when a tab is clicked), hidden (header only), docked again
+dock mode overlay
+dump f01_overlay_closed
+dock tab library
+dump f02_overlay_library_open
+dock tab chain
+dump f03_overlay_chain_open
+dock mode hidden
+dump f04_hidden
+dock fold
+wait 800
+dump f05_fold_back
+dock mode docked
+dock tab chain
+wait 800
+# --- the chain strip: selecting chips, the left column follows
+chain select A
+dump f10_select_a
+chain select AMP
+wait 600
+dump f11_select_amp
+chain select CAB
+wait 600
+dump f12_select_cab
+chain select EQ
+dump f13_select_eq
+chain select DLY
+dump f14_select_dly
+snap f14
+# --- effects browser: search, categories, try / keys / keep / back
+chain select A
+chain search drive
+dump f20_search
+chain try 0
+wait 600
+dump f21_try_row0
+chain key down
+wait 400
+dump f22_key_down
+chain key esc
+wait 600
+dump f23_esc_back
+chain try 0
+wait 400
+chain key enter
+wait 800
+dump f24_keep
+dock bar undo
+wait 600
+dump f25_undo_one_step
+dock bar redo
+wait 600
+dump f26_redo
+# --- chips: switch, drag a row onto a chip, swap, drag out
+chain switch A
+wait 400
+dump f30_switch_a
+chain switch A
+chain search
+chain dragrow 3 B
+wait 800
+dump f31_row_onto_b
+chain dragchip B C
+wait 800
+dump f32_swap_b_c
+chain dragchip C out
+wait 800
+dump f33_c_out
+dock bar undo
+wait 400
+dump f34_undo_empty
+# DLY / REV take only their own types
+chain select DLY
+chain cat All
+chain dragrow 0 A
+wait 400
+dump f35_dly_row_onto_a
+# --- editor: every parameter of the slot, knobs, reset, copy / paste, presets
+chain select A
+wait 400
+dump f40_editor
+chain ctl 0 9000
+wait 400
+dump f41_ctl_set
+chain ctldrag 0 40
+wait 400
+dump f42_ctl_drag
+chain ctlreset 0
+wait 400
+dump f43_ctl_reset
+chain act copy
+chain select B
+chain act paste
+wait 400
+dump f44_paste_b
+chain act reset
+wait 400
+dump f45_reset_b
+chain select A
+chain act savepreset D3 Test Preset
+wait 500
+dump f46_preset_saved
+chain cat Presets
+dump f47_presets_listed
+chain cat All
+# --- amplifier and cabinet
+chain select AMP
+wait 800
+dump f50_amps
+chain try 1
+wait 1500
+dump f51_amp_try
+chain key esc
+wait 1500
+dump f52_amp_back
+chain try 1
+chain key enter
+wait 1500
+dump f53_amp_keep
+chain act saveamp D3 Test Amp
+wait 800
+dump f54_amp_saved
+chain select CAB
+wait 800
+chain try 1
+wait 1500
+dump f60_cab_try
+chain key enter
+wait 1500
+dump f61_cab_keep
+chain wav @SCRATCH@/IR/ir_a.wav
+wait 1500
+dump f62_cab_wav
+chain act kemper
+wait 1500
+dump f63_cab_kemper
+chain act savecab D3 Test Cab
+wait 800
+dump f64_cab_saved
+snap f64
+# --- rack keys select the slot in the tab; Edit... brings the tab up
+mode 0
+chain select A
+rackkey REV
+dump f70_rackkey_rev
+rackkey C
+dump f71_rackkey_c
+dock tab library
+chainedit DLY
+wait 600
+dump f72_edit_dly
+mode 2
+# --- zoom menu (replaces Size...) and bypass
+dock bar zoom
+menu f80_zoom_menu
+dock zoom 125
+wait 1000
+dump f81_zoom_125
+dock zoom 0
+wait 800
+dock bar bypass
+wait 600
+dump f82_bypass_on
+dock bypass 0
+wait 600
+dump f83_bypass_off
+snap f83

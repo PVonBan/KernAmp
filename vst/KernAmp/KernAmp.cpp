@@ -28,6 +28,9 @@ namespace kernamp { class RmLink {}; }
 // generated from resources/fonts (CMakeLists.txt): the UI font, for when the resource lookup fails
 extern const unsigned char* const kUiFontData;
 extern const int kUiFontSize;
+// Barlow Regular / SemiBold / Bold (round D3): the DCI family's UI typeface, used by the dock (CMakeLists.txt embeds them)
+extern const unsigned char* const kBarlowData[3];
+extern const int kBarlowSize[3];
 #include "IPlug_include_in_plug_src.h"
 #include "IControls.h"
 #include "IVNumberBoxControl.h"
@@ -167,6 +170,9 @@ KernAmp::KernAmp(const InstanceInfo& info)
   // DSP thread (2026-12-11, round C): this instance's DSP on its own thread, one buffer of added latency (reported);
   // saved with the project, off by default (DspPipeline.h)
   GetParam(kDspThread)->InitBool("DSP Thread", false, "", IParam::kFlagCannotAutomate);
+  // Bypass (round D3, 2026-12-12): the bar's Bypass plays the dry input (crossfaded over about 5 ms); the DSP keeps running
+  GetParam(kBypass)->InitBool("Bypass", false);
+  mBypassDry.assign(16384, (sample)0);
 
   for (int p = 0; p < kNumNrpnParams; ++p) { mLastSent[p] = -1; mRigValue[p].store(-1); }
 
@@ -212,6 +218,10 @@ KernAmp::KernAmp(const InstanceInfo& info)
     // the panel's UI font: from the plug-in's resources, else the copy compiled into the binary
     if (!pGraphics->LoadFont("Roboto-Regular", ROBOTO_FN))
       pGraphics->LoadFont("Roboto-Regular", const_cast<unsigned char*>(kUiFontData), kUiFontSize);
+    {
+      static const char* const kBarlowNames[3] = {"Barlow-Regular", "Barlow-SemiBold", "Barlow-Bold"};
+      for (int i = 0; i < 3; ++i) pGraphics->LoadFont(kBarlowNames[i], const_cast<unsigned char*>(kBarlowData[i]), kBarlowSize[i]);
+    }
     const IRECT b = pGraphics->GetBounds();
     // the rack and its bottom bar are laid out in PLUG_WIDTH x PLUG_HEIGHT; the docked library (round D2) lies below that
     const IRECT rackB(b.L, b.T, b.R, b.T + (float)PLUG_HEIGHT);
@@ -252,10 +262,7 @@ KernAmp::KernAmp(const InstanceInfo& info)
     pGraphics->AttachControl(new IVButtonControl(cell(x, 90), click([this] { ToggleDspInfo(); }),
       "DSP Info", kStyle.WithShowLabel(true), true), kCtrlDspInfoBtn);
     x += 96.f;
-    // status: engine state, firmware version, DSP load (the NRPN debug sender was removed 2026-11-19)
-    pGraphics->AttachControl(new IVButtonControl(cell(x, 80), [this](IControl* c) { SplashClickActionFunc(c); ShowSizeMenu(c); },
-      "Size...", kStyle.WithShowLabel(true), true), kCtrlSizeBtn);
-    x += 88.f;
+    // (the Size... button went in round D3: the zoom menu is in the dock's bar)
     // Live mode (2026-11-19): the "Live Mode" parameter
     pGraphics->AttachControl(new IVButtonControl(cell(x, 90), click([this] { ToggleLiveMode(); }),
       "Live: Off", kStyle.WithShowLabel(true), true), kCtrlLiveBtn);
@@ -287,7 +294,6 @@ KernAmp::KernAmp(const InstanceInfo& info)
     if (auto* c = pGraphics->GetControlWithTag(kCtrlLoadRig)) c->SetTooltip("Rig: open a rig file (.kipr / .krig) from anywhere");
     if (auto* c = pGraphics->GetControlWithTag(kCtrlRigMgrBtn)) c->SetTooltip("Rig Manager: the library of rigs (folders on the left, rigs on the right) and impulse responses");
     if (auto* c = pGraphics->GetControlWithTag(kCtrlDspInfoBtn)) c->SetTooltip("DSP Info: firmware, program, engine state and registers");
-    if (auto* c = pGraphics->GetControlWithTag(kCtrlSizeBtn)) c->SetTooltip("Size: the window scale");
     if (auto* c = pGraphics->GetControlWithTag(kCtrlLiveBtn)) c->SetTooltip("Live mode: play the output 64 frames earlier (latency 129 instead of 193 frames)");
 #ifdef KERNAMP_RIGMANAGER_NET
     if (auto* c = pGraphics->GetControlWithTag(kCtrlRmLinkBtn)) c->SetTooltip("RM Link: act as a Kemper device for the Rig Manager program on this network (this instance only)");
@@ -328,6 +334,46 @@ KernAmp::KernAmp(const InstanceInfo& info)
     }
     pGraphics->AttachControl(rigMgr, kCtrlRigMgr);
     rigMgr->Hide(true);   // ApplyLibraryView below shows it docked (the default) or leaves it for the button (overlay / hidden)
+    mDockTab = mConfig.dockTab == "chain" ? 1 : 0;
+    // round D3: the Signal Chain tab (same place as the library) and the dock's header below the rack
+    {
+      kernamp::ChainHooks ch;
+      ch.parts = [rigMgr](bool amp) { return rigMgr->PartCatalog(amp); };
+      ch.rigLocations = [this]() { return mConfig.rigLocations; };
+      ch.flush = [this]() { FlushPanelWrites(); };
+      ch.note = [this](const std::string& t) { mRack.ShowKnobValue("Chain", t); };
+      ch.menu = [this](const std::vector<kernamp::MenuItem>& m, float x, float y) { ShowActionMenu(m, x, y); };
+      ch.activeIr = [this]() { return ActiveIr(); };
+      ch.setIr = [this](const std::string& p) { return SetIr(p); };
+      ch.touched = [this](const std::string& l, const std::string& v) { mRack.ShowKnobValue(l, v); };
+      ch.selected = [this](int slot) { mChainSel = slot; };
+      auto* chain = new kernamp::SignalChainView(IRECT(0.f, (float)PLUG_HEIGHT + kDockHeaderH, (float)PLUG_WIDTH, (float)PLUG_HEIGHT + kDockHeaderH + kLibraryDockH),
+                                                 mRack, std::move(ch));
+      pGraphics->AttachControl(chain, kCtrlChain);
+      chain->Hide(true);
+      chain->Select(mChainSel);
+      kernamp::BarHooks bh;
+      bh.state = [this]() { return MakeBarState(); };
+      bh.click = [this](kernamp::BarItem it, float x, float y) { BarClicked(it, x, y); };
+      bh.setOut = [this](double db) {
+        GetParam(kOutputGain)->Set(db);
+        SendParameterValueFromUI(kOutputGain, GetParam(kOutputGain)->GetNormalized());
+        mRack.ShowKnobValue("Output", kernamp::FormatOutDb(db));
+      };
+      bh.resetOut = [this]() {
+        GetParam(kOutputGain)->Set(kDefaultOutputDb);
+        SendParameterValueFromUI(kOutputGain, GetParam(kOutputGain)->GetNormalized());
+        mRack.ShowKnobValue("Output", kernamp::FormatOutDb(kDefaultOutputDb));
+      };
+      bh.setTab = [this](kernamp::DockTab t) {
+        const int tab = t == kernamp::DockTab::SignalChain ? 1 : 0;
+        if (mConfig.libraryView == "overlay" && mOverlayOpen && mDockTab == tab) { mOverlayOpen = false; ApplyLibraryView(); }
+        else SetDockTab(tab);
+      };
+      bh.setMode = [this](kernamp::DockMode m) { SetLibraryView(kernamp::DockModeName(m)); };
+      pGraphics->AttachControl(new kernamp::DockBarView(IRECT(0.f, (float)PLUG_HEIGHT, (float)PLUG_WIDTH, (float)PLUG_HEIGHT + kDockHeaderH), std::move(bh)),
+                               kCtrlDockBar);
+    }
     // DSP info: firmware / program / engine / registers, over the panel (DSP Info button)
     auto* dspInfo = new kernamp::DspInfoView(b.GetFromTop(kernamp::RackPanel::kH), mRack,
       [this](const std::string& model) {   // switch MK1 / MK2, or the DSP clock ("clock:real" / "clock:emulator"): stored, re-warmed
@@ -385,8 +431,8 @@ void KernAmp::ToggleDspInfo()
   if (!g) return;
   auto* v = dynamic_cast<kernamp::DspInfoView*>(g->GetControlWithTag(kCtrlDspInfo));
   if (!v) return;
-  if (mConfig.libraryView == "overlay")   // an overlay library and the DSP info share the place over the panel; a docked one does not
-    if (auto* rm = g->GetControlWithTag(kCtrlRigMgr)) rm->Hide(true);
+  if (mConfig.libraryView == "overlay" && v->IsHidden())   // an overlay (library / Signal Chain) and the DSP info share the place over the panel
+  { mOverlayOpen = false; ApplyLibraryView(); }
   if (v->IsHidden()) v->Open();
   else { StopIrAudition(); v->Hide(true); }
   RedrawPanel();
@@ -398,14 +444,14 @@ void KernAmp::ToggleRigManager()
   if (!g) return;
   auto* v = dynamic_cast<kernamp::RigManagerView*>(g->GetControlWithTag(kCtrlRigMgr));
   if (!v) return;
-  // round D2: the button shows / hides the library in the mode it is in: docked (the default), overlay, or "hidden" -> back to the
-  // mode it was in before (docked unless the saved mode is overlay)
-  if (mConfig.libraryView == "hidden") SetLibraryView(mLibPrev);
-  else if (mConfig.libraryView == "docked") SetLibraryView("hidden");
+  // the Library button of the bar (and the old Rig Manager button): the library tab. Docked: it hides the dock when the library is
+  // what shows (round D2), else brings the library tab up; hidden: back to the mode it was in; overlay: opens / closes the content.
+  if (mConfig.libraryView == "hidden") { mDockTab = 0; mConfig.dockTab = "library"; SetLibraryView(mLibPrev); }
+  else if (mConfig.libraryView == "docked") { if (mDockTab == 0) SetLibraryView("hidden"); else SetDockTab(0); }
   else {
-    if (auto* di = g->GetControlWithTag(kCtrlDspInfo)) di->Hide(true);
-    if (v->IsHidden()) v->Open();
-    else v->Hide(true);
+    if (mDockTab == 0 && mOverlayOpen) mOverlayOpen = false;
+    else { mDockTab = 0; mConfig.dockTab = "library"; mOverlayOpen = true; }
+    ApplyLibraryView();
   }
   RedrawPanel();
 }
@@ -416,12 +462,13 @@ void KernAmp::ShowLibrary()
   IGraphics* g = GetUI();
   if (!g) return;
   auto* v = dynamic_cast<kernamp::RigManagerView*>(g->GetControlWithTag(kCtrlRigMgr));
-  if (v && v->IsHidden()) ToggleRigManager();
+  if (v && (v->IsHidden() || mDockTab != 0)) { if (mDockTab != 0 && !v->IsHidden()) return; if (mConfig.libraryView == "docked") SetDockTab(0); else ToggleRigManager(); }
 }
 
 float KernAmp::DesignHeight() const
 {
-  return (float)PLUG_HEIGHT + (mConfig.libraryView == "docked" ? kLibraryDockH : 0.f);
+  // round D3: the dock's header (bar + tab row) is always below the rack; its content (library / Signal Chain) only when docked
+  return (float)PLUG_HEIGHT + kDockHeaderH + (mConfig.libraryView == "docked" ? kLibraryDockH : 0.f);
 }
 
 // Round D2: where the library is in the window. docked: below the rack and its bottom bar, always shown, the window grows by
@@ -433,6 +480,7 @@ void KernAmp::SetLibraryView(const std::string& mode)
   if (mode != "hidden") mLibPrev = mode;
   if (mConfig.libraryView == mode) { ApplyLibraryView(); return; }
   mConfig.libraryView = mode;
+  mOverlayOpen = false;
   kernamp::SaveConfig(mConfig);
   ApplyLibraryView();
 }
@@ -442,21 +490,166 @@ void KernAmp::ApplyLibraryView()
   IGraphics* g = GetUI();
   if (!g) return;
   auto* v = dynamic_cast<kernamp::RigManagerView*>(g->GetControlWithTag(kCtrlRigMgr));
+  auto* ch = dynamic_cast<kernamp::SignalChainView*>(g->GetControlWithTag(kCtrlChain));
   if (!v) return;
   const std::string& mode = mConfig.libraryView;
-  if (mode == "docked") v->SetTargetAndDrawRECTs(IRECT(0.f, (float)PLUG_HEIGHT, (float)PLUG_WIDTH, (float)PLUG_HEIGHT + kLibraryDockH));
-  else v->SetTargetAndDrawRECTs(IRECT(0.f, 0.f, (float)PLUG_WIDTH, kernamp::RackPanel::kH));
-  if (mode == "hidden") { StopIrAudition(); v->Hide(true); }
-  else if (mode == "docked") {
-    if (v->IsHidden()) v->Open();
-    else v->SetDirty(false);
+  // the content: docked, below the header; overlay, over the rack panel (shown by a tab); hidden: only the header is left
+  const IRECT place = mode == "docked" ? IRECT(0.f, (float)PLUG_HEIGHT + kDockHeaderH, (float)PLUG_WIDTH, (float)PLUG_HEIGHT + kDockHeaderH + kLibraryDockH)
+                                       : IRECT(0.f, 0.f, (float)PLUG_WIDTH, kernamp::RackPanel::kH);
+  v->SetTargetAndDrawRECTs(place);
+  if (ch) ch->SetTargetAndDrawRECTs(place);
+  const bool open = mode == "docked" || (mode == "overlay" && mOverlayOpen);
+  if (mode == "overlay" && mOverlayOpen)
+    if (auto* di = g->GetControlWithTag(kCtrlDspInfo)) di->Hide(true);   // the DSP info and an overlay share the place
+  if (!(open && mDockTab == 0)) { if (!v->IsHidden()) { StopIrAudition(); v->Hide(true); } }
+  else if (v->IsHidden()) v->Open();
+  else v->SetDirty(false);
+  if (ch) {
+    if (open && mDockTab == 1) { if (ch->IsHidden()) { ch->Hide(false); ch->Refresh(); } ch->SetDirty(false); }
+    else if (!ch->IsHidden()) ch->Hide(true);
   }
-  else if (!v->IsHidden()) v->Hide(true);   // overlay: the button brings it
-  // the window: PLUG_HEIGHT, plus the dock while docked, at the scale it has
+  // the window: PLUG_HEIGHT, the header, and the content while docked, at the scale it has
   const float scale = g->GetDrawScale();
-  g->Resize(PLUG_WIDTH, (int)DesignHeight(), scale);
-  if (IControl* bg = g->GetControl(0)) bg->SetTargetAndDrawRECTs(g->GetBounds());   // the panel background follows the new height
+  if (mAppliedDesignH != (int)DesignHeight())
+  {
+    mAppliedDesignH = (int)DesignHeight();
+    g->Resize(PLUG_WIDTH, mAppliedDesignH, scale);
+    if (IControl* bg = g->GetControl(0)) bg->SetTargetAndDrawRECTs(g->GetBounds());   // the panel background follows the new height
+  }
   RedrawPanel();
+}
+
+// Round D3: the dock's tab. In "hidden" mode the dock comes back in the mode it had; in overlay the tab opens its content.
+void KernAmp::SetDockTab(int tab)
+{
+  mDockTab = tab == 1 ? 1 : 0;
+  mConfig.dockTab = mDockTab == 1 ? "chain" : "library";
+  kernamp::SaveConfig(mConfig);
+  if (mConfig.libraryView == "hidden") { SetLibraryView(mLibPrev); return; }
+  if (mConfig.libraryView == "overlay") mOverlayOpen = true;
+  ApplyLibraryView();
+}
+
+void KernAmp::ToggleFold()
+{
+  if (mConfig.libraryView == "hidden") SetLibraryView(mLibPrev);
+  else SetLibraryView("hidden");
+}
+
+static kernamp::Module ModuleOfButton(kernamp::RackButton b, bool& ok)
+{
+  using B = kernamp::RackButton;
+  using M = kernamp::Module;
+  ok = true;
+  switch (b)
+  {
+    case B::StompA: return M::StompA; case B::StompB: return M::StompB; case B::StompC: return M::StompC; case B::StompD: return M::StompD;
+    case B::X: return M::X; case B::Mod: return M::Mod; case B::Delay: return M::Delay; case B::Reverb: return M::Reverb;
+    case B::Amp: return M::Amp; case B::Eq: return M::Eq; case B::Cab: return M::Cab;
+    default: ok = false; return M::Input;
+  }
+}
+
+// A rack stomp key / "Edit...": the slot is selected in the Signal Chain tab. `show`: also bring the tab up (Edit...).
+void KernAmp::OpenChainSlot(kernamp::Module m)
+{
+  IGraphics* g = GetUI();
+  auto* ch = g ? dynamic_cast<kernamp::SignalChainView*>(g->GetControlWithTag(kCtrlChain)) : nullptr;
+  if (!ch) return;
+  const int slot = kernamp::ChainIndexOf(m);
+  if (slot < 0) return;
+  ch->Select(slot);
+  SetDockTab(1);
+}
+
+kernamp::BarState KernAmp::MakeBarState()
+{
+  kernamp::BarState b;
+  const std::string& path = mRack.Settings().rigPath;
+  std::string name = mRack.Info(path).name;
+  if (name.empty() && !path.empty()) { const size_t sep = path.find_last_of("/\\"); name = sep == std::string::npos ? path : path.substr(sep + 1); }
+  if (!mRack.HaveRig()) name = "(no rig)";
+  b.rigName = name;
+  if (path != mBarRigPath)
+  {
+    mBarRigPath = path;
+    mBarRigNum = 0;
+    const auto list = mRack.BrowseList();
+    const auto it = std::find(list.begin(), list.end(), path);
+    if (it != list.end()) mBarRigNum = (int)(it - list.begin()) + 1;
+  }
+  b.rigNumber = mBarRigNum;
+  b.edited = !mRack.Model().Edits().empty();
+  b.favourite = kernamp::RackEngine::IsFilePath(path) && mRack.IsFavourite(path);
+  b.canUndo = mRack.Model().CanUndo();
+  b.canRedo = mRack.Model().CanRedo();
+  b.canCompare = mRack.CanCompare();
+  b.comparing = mRack.Comparing();
+  b.canSave = mRack.CanStore() || mRack.CanStoreSlot();
+  b.readout = mRack.LastKnob();
+  b.outDb = GetParam(kOutputGain)->Value();
+  b.bypassed = GetParam(kBypass)->Bool();
+  b.zoomStep = kernamp::ZoomStepFromScale(mConfig.uiScale);
+  b.mode = kernamp::DockModeFromName(mConfig.libraryView);
+  b.tab = mDockTab == 1 ? kernamp::DockTab::SignalChain : kernamp::DockTab::Library;
+  return b;
+}
+
+void KernAmp::BarClicked(kernamp::BarItem it, float x, float y)
+{
+  using BI = kernamp::BarItem;
+  using B = kernamp::RackButton;
+  switch (it)
+  {
+    case BI::Fold: ToggleFold(); break;
+    case BI::Undo: mRack.HandleButton(B::Undo); FlushPanelWrites(); break;
+    case BI::Redo: mRack.HandleButton(B::Redo); FlushPanelWrites(); break;
+    case BI::Prev: mRack.StepRig(-1); break;
+    case BI::Next: mRack.StepRig(1); break;
+    case BI::RigName: RigNameClicked(x, y); break;
+    case BI::Favourite: if (kernamp::RackEngine::IsFilePath(mRack.Settings().rigPath)) mRack.ToggleFavourite(mRack.Settings().rigPath); break;
+    case BI::Library: ToggleRigManager(); break;
+    case BI::Compare: if (mRack.CanCompare()) mRack.ToggleCompare(); break;
+    case BI::Readout: break;
+    case BI::Out: break;
+    case BI::Save: MenuRequested(kernamp::RackMenu::Store, 0, x, y); break;
+    case BI::Menu: ShowStatusMenu(x, y); break;
+    case BI::Zoom: ShowZoomMenu(x, y); break;
+    case BI::Bypass:
+    {
+      const double v = GetParam(kBypass)->Bool() ? 0.0 : 1.0;
+      GetParam(kBypass)->Set(v);
+      SendParameterValueFromUI(kBypass, v);
+      mRack.ShowKnobValue("Bypass", v > 0.5 ? "On" : "Off");
+      break;
+    }
+    default: break;
+  }
+  RedrawPanel();
+}
+
+// The zoom menu (round D3, replaces the bottom bar's Size...): the DESIGN_GUIDE's steps, and Auto. Stored like the old Size menu.
+void KernAmp::SetZoomStep(int percent)
+{
+  mConfig.uiScale = percent <= 0 ? "auto" : kernamp::ZoomScaleFor(percent);
+  kernamp::SaveConfig(mConfig);
+  if (IGraphics* g = GetUI()) g->Resize(PLUG_WIDTH, (int)DesignHeight(), UiScale());
+}
+
+void KernAmp::ShowZoomMenu(float x, float y)
+{
+  mTestMenuName = "zoom";
+  std::vector<MenuEntry> m;
+  const int cur = kernamp::ZoomStepFromScale(mConfig.uiScale);
+  MenuEntry a; a.label = "Auto (fit the screen)"; a.checked = cur == 0; a.action = [this] { SetZoomStep(0); };
+  m.push_back(a);
+  for (int pct : kernamp::kZoomSteps)
+  {
+    MenuEntry e; e.label = kernamp::ZoomLabel(pct); e.checked = cur == pct; e.separatorBefore = pct == kernamp::kZoomSteps[0];
+    e.action = [this, pct] { SetZoomStep(pct); };
+    m.push_back(e);
+  }
+  ShowActionMenu(m, x, y);
 }
 
 KernAmp::~KernAmp()
@@ -774,11 +967,13 @@ bool KernAmp::ConstrainEditorResize(int& w, int& h) const
 // UnserializeState returns.
 namespace {
 constexpr int32_t kStateMagic = 0x5A504832;   // "ZPH2"
-constexpr int32_t kStateVersion = 6;          // 1: rig path; 2: + panel edits; 3: the Cabinet parameter means
+constexpr int32_t kStateVersion = 7;          // 1: rig path; 2: + panel edits; 3: the Cabinet parameter means
                                               // something (1538); before, its saved value is not a choice;
                                               // 4: + the Live Mode parameter (kNumParams params; before: 10)
                                               // 5: + the impulse-response cabinet (its path, after the params)
                                               // 6: + the DSP Thread parameter (kNumParams params; 4 and 5: 11)
+                                              // 7: + the Bypass parameter (kNumParams params; 6: 12)
+constexpr int kPreBypassStateParams = 12;     // kGain .. kDspThread, the layout of version 6
 constexpr int kPreThreadStateParams = 11;     // kGain .. kLiveMode, the layout of versions 4 and 5
 constexpr int kPreLiveStateParams = 10;       // kGain .. kTempoSync, the layout before kLiveMode
 constexpr int kLegacyStateParams = 9;         // kGain .. kOutputGain, the layout before kTempoSync
@@ -909,7 +1104,7 @@ int KernAmp::UnserializeState(const IByteChunk& chunk, int startPos)
   // a state from before kLiveMode has 10 (versions 4 and 5: 11, before kDspThread), and the VST3 wrapper's bypass flag
   // follows right after them.
   {
-    const int count = version >= 6 ? (int)kNumParams : version >= 4 ? kPreThreadStateParams : kPreLiveStateParams;
+    const int count = version >= 7 ? (int)kNumParams : version >= 6 ? kPreBypassStateParams : version >= 4 ? kPreThreadStateParams : kPreLiveStateParams;
     ENTER_PARAMS_MUTEX
     for (int p = 0; p < count && pos >= 0; ++p)
     {
@@ -1218,6 +1413,15 @@ void KernAmp::ButtonPressed(kernamp::RackButton b)
     const kernamp::LcdState& L = mRack.Model().State().lcd;
     if (L.home && !L.dialog && L.softIcon[b == B::Soft1 ? 0 : 1] == (b == B::Soft1 ? 1 : 2)) { ShowFilterSortMenu(b == B::Soft2); return; }
   }
+  if (slotKey)   // round D3: with the dock open, the key selects the slot in the Signal Chain tab (the tab itself stays as it is)
+  {
+    bool ok = false;
+    const kernamp::Module sm = ModuleOfButton(b, ok);
+    const bool open = mConfig.libraryView == "docked" || (mConfig.libraryView == "overlay" && mOverlayOpen);
+    IGraphics* gr = GetUI();
+    if (ok && open && gr)
+      if (auto* ch = dynamic_cast<kernamp::SignalChainView*>(gr->GetControlWithTag(kCtrlChain))) ch->Select(kernamp::ChainIndexOf(sm));
+  }
   if (slotKey && mPanelMode == 2 && mRack.HaveRig() && !mRack.Model().State().lcd.dialog && !mRack.Model().State().lcd.profiling) {
     ShowModuleMenu(b);
     return;
@@ -1353,7 +1557,7 @@ void KernAmp::ShowModuleMenu(kernamp::RackButton b)
     const IPopupMenu::Item* it = menu->GetChosenItem();
     if (!it) return;
     const int t = it->GetTag();
-    if (t == kEdit) mRack.HandleButton(b);
+    if (t == kEdit) { mRack.HandleButton(b); OpenChainSlot(m); }   // round D3: Edit... selects the slot in the Signal Chain tab
     else if (t == kOnOff) mRack.Model().ToggleModuleOn(m);
     else if (t == kLibrary) ShowLibrary();
     else if (t >= kTypeBase) mRack.Model().SetSlotType(m, t - kTypeBase);
@@ -1961,7 +2165,28 @@ void KernAmp::HandleMidiCC(int cc, int v)
   RedrawPanel();
 }
 
+// Bypass (round D3): the block is processed as always (the DSP keeps running, its state stays warm), then the output is crossfaded
+// to the dry input over about 5 ms. The dry input is copied first: a host may process in place.
 void KernAmp::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
+{
+  const bool by = GetParam(kBypass)->Bool();
+  const bool fade = by || mBypassGain > 0.f;
+  const int nIn0 = NInChansConnected();
+  const int n = std::min(nFrames, (int)mBypassDry.size());
+  if (fade)
+    for (int s = 0; s < n; ++s) mBypassDry[(size_t)s] = nIn0 > 0 ? inputs[0][s] : (sample)0;
+  ProcessBlockMain(inputs, outputs, nFrames);
+  if (!fade) return;
+  const int nOut0 = NOutChansConnected();
+  const float step = (float)(1.0 / std::max(1.0, 0.005 * (mHostSampleRate > 1.0 ? mHostSampleRate : 48000.0)));
+  for (int s = 0; s < n; ++s)
+  {
+    mBypassGain = by ? std::min(1.f, mBypassGain + step) : std::max(0.f, mBypassGain - step);
+    for (int c = 0; c < nOut0; ++c) outputs[c][s] = outputs[c][s] * (sample)(1.f - mBypassGain) + mBypassDry[(size_t)s] * (sample)mBypassGain;
+  }
+}
+
+void KernAmp::ProcessBlockMain(sample** inputs, sample** outputs, int nFrames)
 {
   const int nOut = NOutChansConnected();
   const int nIn = NInChansConnected();
@@ -2298,6 +2523,20 @@ void KernAmp::DumpUiTestState(const std::string& name)
       for (int i = 0; i < rv->PartRowCount() && i < 40; ++i)
         if (const auto* e = rv->PartRow(i)) o << "lib.part.row " << e->name << " | " << e->manufacturer << " | " << e->model << " | used " << e->usedIn << "\n";
     }
+    if (auto* cv = gr ? dynamic_cast<kernamp::SignalChainView*>(gr->GetControlWithTag(kCtrlChain)) : nullptr) {
+      o << "dock.tab " << (mDockTab == 1 ? "chain" : "library") << " mode " << mConfig.libraryView << " overlayOpen " << (mOverlayOpen ? 1 : 0)
+        << " chainShown " << (cv->IsHidden() ? 0 : 1) << " bypass " << (GetParam(kBypass)->Bool() ? 1 : 0) << " bypassGain " << mBypassGain
+        << " zoom " << kernamp::ZoomStepFromScale(mConfig.uiScale) << " out " << GetParam(kOutputGain)->Value() << "\n";
+      if (auto* bv = dynamic_cast<kernamp::DockBarView*>(gr->GetControlWithTag(kCtrlDockBar))) {
+        const kernamp::BarState bs = bv->Current();
+        o << "bar.rig " << bs.rigNumber << " | " << bs.rigName << (bs.edited ? " *" : "") << " fav " << bs.favourite << " undo " << bs.canUndo << "/" << bs.canRedo
+          << " readout " << bs.readout << "\n";
+        const kernamp::DockLayout dl = bv->Layout();
+        for (int i = 0; i < (int)kernamp::BarItem::Count; ++i) o << "bar.item " << kernamp::BarItemName((kernamp::BarItem)i) << " " << (int)dl.item[(size_t)i].l << " " << (int)dl.item[(size_t)i].r << " " << (int)dl.item[(size_t)i].t << "\n";
+        o << "bar.tabs " << (int)dl.tab[0].l << " " << (int)dl.tab[1].l << " modes " << (int)dl.mode[0].l << " " << (int)dl.mode[1].l << " " << (int)dl.mode[2].l << " row " << (int)dl.tabRow.t << "\n";
+      }
+      o << cv->Describe();
+    }
     if (rv) { o << "rm.note " << rv->Note() << "\nrm.rows " << rv->RigRowCount() << "\n"; for (int i = 0; i < rv->RigRowCount() && i < 40; ++i) o << "rm.row " << rv->RigRowPath(i) << "\n"; }
   }
   o << "rig.back " << mRack.RigBackCount() << " rig.fwd " << mRack.RigForwardCount() << "\n";
@@ -2333,11 +2572,23 @@ void KernAmp::RunUiTestStep()
   IControl* dspInfo = g->GetControlWithTag(kCtrlDspInfo);
   // docked (round D2): the library lies below the rack, mouse steps go by their y (>= PLUG_HEIGHT = the library, in window units);
   // overlay: it lies over the panel while it is open
-  const bool docked = mConfig.libraryView == "docked" && rigMgr && !rigMgr->IsHidden();
+  // round D3: the dock's header (bar + tab row) is below the rack in every mode, the content (library or Signal Chain, by the tab)
+  // below it while docked
+  auto* chainView = dynamic_cast<kernamp::SignalChainView*>(g->GetControlWithTag(kCtrlChain));
+  auto* barView = dynamic_cast<kernamp::DockBarView*>(g->GetControlWithTag(kCtrlDockBar));
+  const bool docked = mConfig.libraryView == "docked";
+  IControl* dockContent = mDockTab == 1 ? static_cast<IControl*>(chainView) : static_cast<IControl*>(rigMgr);
   IControl* target = docked ? static_cast<IControl*>(panel)
                      : rigMgr && !rigMgr->IsHidden() ? static_cast<IControl*>(rigMgr)
+                     : chainView && !chainView->IsHidden() ? static_cast<IControl*>(chainView)
                      : dspInfo && !dspInfo->IsHidden() ? dspInfo : static_cast<IControl*>(panel);
-  auto mouseTarget = [&](float yy) -> IControl* { return docked && yy >= (float)PLUG_HEIGHT ? static_cast<IControl*>(rigMgr) : target; };
+  auto mouseTarget = [&](float yy) -> IControl* {
+    if (yy >= (float)PLUG_HEIGHT && barView) {
+      if (yy < (float)PLUG_HEIGHT + kDockHeaderH) return barView;
+      if (docked && dockContent) return dockContent;
+    }
+    return target;
+  };
   if (cmd == "click") { in >> x >> y; IControl* t = mouseTarget(y); t->OnMouseDown(x, y, mod); t->OnMouseUp(x, y, mod); }
   else if (cmd == "rclick") { in >> x >> y; mod.R = true; IControl* t = mouseTarget(y); t->OnMouseDown(x, y, mod); t->OnMouseUp(x, y, mod); }   // right click (menus)
   else if (cmd == "hover") { in >> x >> y; panel->ForceTooltip(x, y); }                // the tooltip bubble as it shows after the delay
@@ -2376,6 +2627,115 @@ void KernAmp::RunUiTestStep()
     p = w + p;
     const bool ok = rigMgr && rigMgr->TestDrag(row, p, alt);
     std::ofstream(mUiTestDir + "rmdrag.txt") << (ok ? "ok" : "not on screen") << "\n";
+  }
+  else if (cmd == "dock")   // dock tab library|chain, dock mode docked|overlay|hidden, dock bar <item> (a click on the bar's item), dock fold
+  {
+    std::string what, arg;
+    in >> what >> arg;
+    if (what == "tab") SetDockTab(arg == "chain" ? 1 : 0);
+    else if (what == "mode") SetLibraryView(arg);
+    else if (what == "fold") ToggleFold();
+    else if (what == "bar" && barView)
+    {
+      for (int i = 0; i < (int)kernamp::BarItem::Count; ++i)
+        if (arg == kernamp::BarItemName((kernamp::BarItem)i))
+        {
+          const kernamp::CRect r = barView->Layout().item[(size_t)i];
+          barView->OnMouseDown(r.cx(), r.cy(), mod); barView->OnMouseUp(r.cx(), r.cy(), mod);
+        }
+    }
+    else if (what == "zoom") SetZoomStep(atoi(arg.c_str()));
+    else if (what == "bypass") { const double v = arg == "1" ? 1.0 : 0.0; GetParam(kBypass)->Set(v); SendParameterValueFromUI(kBypass, v); }
+    ms = 500;
+  }
+  else if (cmd == "chain" && chainView)   // the Signal Chain tab, through its own handlers (see tests/uitest/README.md)
+  {
+    std::string what;
+    in >> what;
+    auto slotOf = [](const std::string& t) {
+      for (int i = 0; i < kernamp::kChainSlotCount; ++i) if (t == kernamp::ChainSlotAt(i).tag) return i;
+      return -1;
+    };
+    auto rowOf = [&](const std::string& t) {   // a row number or a name
+      if (!t.empty() && std::isdigit((unsigned char)t[0])) return atoi(t.c_str());
+      return chainView->RowByName(t);
+    };
+    IMouseMod mm;
+    if (what == "select") { std::string t; in >> t; chainView->Select(slotOf(t)); }
+    else if (what == "click" || what == "switch")
+    {
+      std::string t; in >> t;
+      const int i = slotOf(t);
+      if (i >= 0) {
+        const auto& L = chainView->StripLayout();
+        const kernamp::CRect r = what == "click" ? L.chip[i] : L.sw[i];
+        const float cx = r.cx(), cy = what == "click" ? r.t + r.h() * 0.7f : r.cy();
+        chainView->OnMouseDown(cx, cy, mm); chainView->OnMouseUp(cx, cy, mm);
+      }
+    }
+    else if (what == "search") { std::string t; std::getline(in >> std::ws, t); chainView->SetSearch(t); }
+    else if (what == "cat") { std::string t; std::getline(in >> std::ws, t); chainView->SetCategory(t); }
+    else if (what == "try") { std::string t; std::getline(in >> std::ws, t); chainView->TryRow(rowOf(t)); }
+    else if (what == "click_row")
+    {
+      std::string t; std::getline(in >> std::ws, t);
+      float rx, ry;
+      if (chainView->RowPoint(rowOf(t), rx, ry)) { chainView->OnMouseDown(rx, ry, mm); chainView->OnMouseUp(rx, ry, mm); }
+    }
+    else if (what == "key")
+    {
+      std::string k; in >> k;
+      IKeyPress kp("", k == "down" ? kVK_DOWN : k == "up" ? kVK_UP : k == "enter" ? kVK_RETURN : kVK_ESCAPE);
+      chainView->OnKeyDown(0, 0, kp);
+    }
+    else if (what == "dragrow")   // dragrow <row|name> <TAG> : press on the row, move, release on the chip
+    {
+      std::string t, tag; in >> t >> tag;
+      float rx, ry;
+      const int i = slotOf(tag);
+      if (i >= 0 && chainView->RowPoint(rowOf(t), rx, ry)) {
+        const auto& c = chainView->StripLayout().chip[i];
+        chainView->OnMouseDown(rx, ry, mm);
+        chainView->OnMouseDrag(rx + 20.f, ry - 20.f, 20.f, -20.f, mm);
+        chainView->OnMouseDrag(c.cx(), c.cy(), 0.f, 0.f, mm);
+        chainView->OnMouseUp(c.cx(), c.cy(), mm);
+      }
+    }
+    else if (what == "dragchip")   // dragchip <TAG> <TAG|out>
+    {
+      std::string a, b; in >> a >> b;
+      const int i = slotOf(a), j = slotOf(b);
+      if (i >= 0) {
+        const auto& L = chainView->StripLayout();
+        const float ex = j >= 0 ? L.chip[j].cx() : L.strip.cx(), ey = j >= 0 ? L.chip[j].cy() : L.strip.b + 60.f;
+        chainView->OnMouseDown(L.chip[i].cx(), L.chip[i].cy(), mm);
+        chainView->OnMouseDrag(L.chip[i].cx() + 12.f, L.chip[i].cy() + 12.f, 12.f, 12.f, mm);
+        chainView->OnMouseDrag(ex, ey, 0.f, 0.f, mm);
+        chainView->OnMouseUp(ex, ey, mm);
+      }
+    }
+    else if (what == "ctl") { int i = 0, v = 0; in >> i >> v; chainView->SetControlRaw(i, v); }
+    else if (what == "ctldrag")   // ctldrag <index> <points up>: a drag on the knob
+    {
+      int i = 0; float dy = 0; in >> i >> dy;
+      float kx, ky;
+      if (chainView->ControlPoint(i, kx, ky)) { chainView->OnMouseDown(kx, ky, mm); chainView->OnMouseDrag(kx, ky - dy, 0.f, -dy, mm); chainView->OnMouseUp(kx, ky - dy, mm); }
+    }
+    else if (what == "ctlreset") { int i = 0; in >> i; chainView->ResetControl(i); }
+    else if (what == "act") { std::string t; std::getline(in >> std::ws, t); chainView->EditorAction(t); }
+    else if (what == "wav") { std::string t; std::getline(in >> std::ws, t); const auto& L = chainView->StripLayout(); chainView->OnMouseOver(L.strip.cx(), L.strip.b + 80.f, mm); chainView->OnDrop(t.c_str()); }
+    ms = 400;
+  }
+  else if (cmd == "rackkey" || cmd == "chainedit")   // rackkey <slot>: a click on that module key (selects it in the Signal Chain tab);
+  {                                                  // chainedit <slot>: the key menu's "Edit..."
+    std::string t; in >> t;
+    using B = kernamp::RackButton;
+    using M = kernamp::Module;
+    static const struct { const char* tag; B b; M m; } kKeys[] = {{"A", B::StompA, M::StompA}, {"B", B::StompB, M::StompB}, {"C", B::StompC, M::StompC},
+      {"D", B::StompD, M::StompD}, {"AMP", B::Amp, M::Amp}, {"EQ", B::Eq, M::Eq}, {"CAB", B::Cab, M::Cab}, {"X", B::X, M::X}, {"MOD", B::Mod, M::Mod},
+      {"DLY", B::Delay, M::Delay}, {"REV", B::Reverb, M::Reverb}};
+    for (const auto& k : kKeys) if (t == k.tag) { if (cmd == "rackkey") ButtonPressed(k.b); else OpenChainSlot(k.m); }
+    ms = 400;
   }
   else if (cmd == "libview") { std::string m; in >> m; SetLibraryView(m); ms = 800; }   // docked / overlay / hidden (round D2)
   else if (cmd == "section")   // section <0 rigs | 1 amplifiers | 2 cabinets> [group]: a click on the tree's section rows
@@ -2447,7 +2807,7 @@ void KernAmp::RunUiTestStep()
     std::string k;
     in >> k;
     IKeyPress kp("", k == "up" ? kVK_UP : k == "down" ? kVK_DOWN : k == "enter" ? kVK_RETURN : kVK_ESCAPE);
-    (docked ? static_cast<IControl*>(rigMgr) : target)->OnKeyDown(0, 0, kp);
+    (docked && dockContent ? dockContent : target)->OnKeyDown(0, 0, kp);
   }
   else if (cmd == "drag")
   {

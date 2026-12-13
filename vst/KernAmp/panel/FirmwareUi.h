@@ -82,6 +82,13 @@ class FirmwareUi {
   std::string typeName(int typeId) const;               // "" if unknown
   std::string typeAbbrev(int typeId) const;             // 4-letter LCD tag, "" if unknown
   bool typeInSet(int typeId, const std::string& set) const;
+  // Round D3: every named type set of Stomps.xml, in name order (the Signal Chain tab's browser makes its categories from the
+  // "*ColorSet" ones), and the effect types of the "ClassicTypes" list in the firmware's order.
+  std::vector<std::pair<std::string, std::vector<int>>> typeSets() const {
+    std::vector<std::pair<std::string, std::vector<int>>> out;
+    for (const auto& kv : m_typeSets) out.emplace_back(kv.first, std::vector<int>(kv.second.begin(), kv.second.end()));
+    return out;
+  }
   uint32_t typeLedColor(int typeId) const;              // 0 if unknown (hardware LED drive value)
   uint32_t typeDisplayColor(int typeId) const;          // display backlight drive value
   // Colour to draw an effect's LED on screen: the nominal RGB table (the one the Stage's LEDs use),

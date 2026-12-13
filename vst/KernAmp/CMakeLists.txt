@@ -43,7 +43,7 @@ target_link_libraries(kempercore_z PUBLIC dsp56kEmu dsp56kBase asmjit $<TARGET_N
 # iPlug2 finds Windows font resources by stripping quote characters that rc.exe keeps in the resource
 # name, which llvm-rc (cross build) does not write -- the panel then had no text on Windows.
 set(_lcd_font_cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/panel_fonts.cpp")
-set(_lcd_fonts PixelOperator8 PixelOperator PixelOperator-Bold m5x7 Roboto-Regular)
+set(_lcd_fonts PixelOperator8 PixelOperator PixelOperator-Bold m5x7 Roboto-Regular Barlow-Regular Barlow-SemiBold Barlow-Bold)
 set(_lcd_regen FALSE)
 foreach(_f ${_lcd_fonts})
   if(NOT EXISTS "${_lcd_font_cpp}" OR "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/${_f}.ttf" IS_NEWER_THAN "${_lcd_font_cpp}")
@@ -61,6 +61,8 @@ if(_lcd_regen)
   endforeach()
   string(APPEND _src "extern const unsigned char* const kLcdFonts[4] = {f0, f1, f2, f3};\n")
   string(APPEND _src "extern const unsigned char* const kUiFontData = f4;\nextern const int kUiFontSize = (int)sizeof(f4);\n")
+  # Barlow (round D3, 2026-12-12): the DCI family's UI typeface for the dock (Regular, SemiBold, Bold)
+  string(APPEND _src "extern const unsigned char* const kBarlowData[3] = {f5, f6, f7};\nextern const int kBarlowSize[3] = {(int)sizeof(f5), (int)sizeof(f6), (int)sizeof(f7)};\n")
   file(WRITE "${_lcd_font_cpp}" "${_src}")
 endif()
 
@@ -77,6 +79,8 @@ add_library(kernamp_panel STATIC
   panel/RigLibrary.cpp
   panel/PartLibrary.cpp
   panel/PanelModel.cpp
+  panel/ChainModel.cpp
+  panel/DockModel.cpp
 )
 target_include_directories(kernamp_panel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(kernamp_panel PRIVATE "${IPLUG2_DIR}/Dependencies/IGraphics/NanoVG/src")   # stb_truetype.h
@@ -109,6 +113,8 @@ iplug_add_plugin(${PROJECT_NAME}
     panel/ClickMenus.cpp
     panel/ClickMenus.h
     panel/MorphView.cpp
+    panel/DockBarView.cpp
+    panel/SignalChainView.cpp
     panel/MorphView.h
     panel/StatusBarView.h
     panel/RackPanel.h
@@ -284,6 +290,11 @@ add_executable(rack_ui_test tests/rack_ui_test.cpp panel/RackEngine.cpp panel/Cl
 target_link_libraries(rack_ui_test PRIVATE kernamp_panel kempercore_z)
 target_include_directories(rack_ui_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(rack_ui_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+
+# signal_chain_test (round D3): the dock's logic (panel/ChainModel, panel/DockModel), no firmware, no iPlug2
+add_executable(signal_chain_test tests/signal_chain_test.cpp panel/ChainModel.cpp panel/DockModel.cpp)
+target_include_directories(signal_chain_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(signal_chain_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 
 # part_library_test (round D2): the Amplifiers / Cabinets sections' gathering (panel/PartLibrary, RigPartDigest), no firmware, no iPlug2
 add_executable(part_library_test tests/part_library_test.cpp panel/Kipr.cpp panel/FirmwareUi.cpp panel/ArmDisplay.cpp panel/PartLibrary.cpp panel/RigLibrary.cpp)

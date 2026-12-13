@@ -124,6 +124,9 @@ class PanelModel {
   // Same for a chosen slot (the module-key menu, 2026-12-11): sets slot `m`'s effect type to `type` (0 = empty) without
   // opening its page; the new effect starts from its default settings, an empty slot gets switched on.
   bool SetSlotType(Module m, int type);
+  // Round D3 (2026-12-12): the same with the effect's settings given (a saved effect preset: (nrpn, value) pairs applied after the
+  // defaults, in the same undo step), and undoable = false for a try (a plain change: no undo step; RestoreSlot puts it back).
+  bool SetSlotTypeEx(Module m, int type, const std::vector<std::pair<int, int>>* values, bool undoable);
   // Switches module `m` on or off without opening its page (stomp slots with an effect, AMP, EQ, CAB). False if it has no switch.
   bool ToggleModuleOn(Module m);
   bool ModuleHasSwitch(Module m) const;
@@ -138,6 +141,24 @@ class PanelModel {
   void GoToPage(Module m, int p);
   int CurrentPage() const { return m_page; }
   bool ResetModuleToRig(Module m);
+
+  // Round D3 (2026-12-12): every control of a module on one page, for the Signal Chain tab's editor -- the knobs first, then the switches and
+  // lists, each page of the firmware's view in order (visibility as the panel evaluates it), with the parameter's range, centre (> min:
+  // bipolar), default and value list. The module's own on / off ([EnableParam]) is not in it (the editor header has it).
+  struct SlotControl {
+    int nrpn = -1;
+    std::string label, path;
+    bool knob = true;      // false: a switch or a list
+    int minV = 0, maxV = 16383, center = 0, def = -1;
+    std::string list;      // value list id ("" = none)
+    bool toggle = false;   // an on / off switch
+  };
+  std::vector<SlotControl> SlotControls(Module m);
+  // A try: the unit's values and which of them were edits, put back by RestoreSlot as if nothing had happened (no undo step).
+  struct SlotState { int nrpn, value; bool edited; };
+  std::vector<SlotState> SlotSnapshot(Module m) const;
+  void RestoreSlot(const std::vector<SlotState>& s);
+  int EnableNrpn(Module m) const;   // the module's on / off parameter, -1 if it has none (also for an empty stomp slot)
 
   // A module's parameters (its ProfMIDI unit: a stomp slot, amp, EQ, cabinet, input), as NRPNs in
   // unit order; empty for modules without one (output, rig).

@@ -28,6 +28,15 @@ Script steps (coordinates in the 1400 x 392 panel design space; `#` starts a com
 | `waitready` | hold until the engine is ready (60 s max) |
 | `dump name` | write `name.txt`: LCD text, LEDs, knob values, engine status, output RMS since the previous dump, NRPNs delivered |
 | `snap name` | write `snap` (= name) and hold 1.5 s; `run.sh` takes a window screenshot `shots_name.png` |
+| `dock tab library\|chain` / `dock mode overlay\|docked\|hidden` / `dock fold` | the dock's tabs, view mode and fold button (round D3) |
+| `dock bar <item>` / `dock zoom <pct>` / `dock bypass` | click a bar item (undo, redo, prev, next, fav, library, ab, save, menu, bypass...), set the zoom, toggle Bypass |
+| `chain select <slot>` / `chain click <slot>` / `chain switch <slot>` | select, click or flip the on / off switch of a chain chip (slots A B C D AMP EQ CAB X MOD DLY REV) |
+| `chain search <text>` / `chain cat <name>` | the browser's search box and category pill |
+| `chain try <row>` / `chain click_row <row>` / `chain key up\|down\|enter\|esc` | try a browser row, click it, press a key in the browser |
+| `chain dragrow <row> <slot>` / `chain dragchip <from> <to\|out>` | drag a row onto a chip; chip onto chip (swap) or out (empty) |
+| `chain ctl <i> <value>` / `chain ctldrag <i> <dy>` / `chain ctlreset <i>` | editor controls (type a value, drag, double-click reset) |
+| `chain act <action>` / `chain wav <path>` | header actions (type N, on, copy, paste, reset, savepreset NAME, saveamp NAME, savecab NAME, kemper, irfile PATH); drop a .wav on the cabinet editor |
+| `rackkey <slot>` / `chainedit <slot>` | the rack's stomp key and the menus' Edit... (select the slot in the chain tab when the dock is open) |
 
 `run.sh <app-binary> <script> <input.wav>` runs a script against the standalone app on macOS.
 `panel_walkthrough.txt` walks EQ, reverb on/off, noise gate, master volume, amplifier paging and a

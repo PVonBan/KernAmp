@@ -39,6 +39,8 @@
 #include "panel/ClickMenus.h"
 #include "panel/MorphView.h"
 #include "panel/StatusBarView.h"
+#include "panel/DockBarView.h"
+#include "panel/SignalChainView.h"
 
 #include <array>
 #include <atomic>
@@ -71,6 +73,7 @@ enum EParams
   kTempoSync,  // the rig tempo (Patch/Tempo) follows the host's tempo (RackEngine host tempo)
   kLiveMode,   // Live mode: the DSP's output latency 4.4 -> 2.9 ms (RackEngine::SetLiveMode); not automatable
   kDspThread,  // round C: this instance's DSP on its own thread, one buffer behind (DspPipeline.h); not automatable
+  kBypass,     // round D3: the bar's Bypass -- the dry input plays (crossfaded), the DSP keeps running; automatable
   kNumParams
 };
 static constexpr int kNumNrpnParams = kOutputGain;  // the NRPN params are [0, kOutputGain)
@@ -91,7 +94,9 @@ enum EControlTags
   kCtrlRmLinkBtn, // "RM Link" button: Rig Manager network device on / off (this instance)
   kCtrlFxButtons, // effect buttons I-IIII (the Remote's), with LEDs; click: menu; right-click: assignment page
   kCtrlMorph,     // the Morph key (CC 80 / CC 11) with the position bar; right-click: Morph menu
-  kCtrlSegmentsBtn // "Segments..." button: the folder with the user's DSP segment files
+  kCtrlSegmentsBtn, // "Segments..." button: the folder with the user's DSP segment files
+  kCtrlDockBar,   // round D3: the dock's header: the shared DCI bar and the tab row
+  kCtrlChain      // round D3: the dock's Signal Chain tab
 };
 
 using namespace iplug;
@@ -118,7 +123,17 @@ public:
   // while it is docked. Saved in config.json for new instances.
   void SetLibraryView(const std::string& mode);
   float DesignHeight() const;   // the layout's height in design units: PLUG_HEIGHT, plus the dock when docked
-  static constexpr float kLibraryDockH = 400.f;
+  static constexpr float kLibraryDockH = 400.f;   // the dock's content (the library / the Signal Chain tab) when docked
+  static constexpr float kDockHeaderH = 66.f;     // round D3: the bar (38) and the tab row (28), always shown below the rack
+  // Round D3: the dock. Tabs Library | Signal Chain (mDockTab), modes docked / overlay / hidden (SetLibraryView).
+  void SetDockTab(int tab);                       // 0 Library, 1 Signal Chain
+  int DockTab() const { return mDockTab; }
+  void OpenChainSlot(kernamp::Module m);          // a rack stomp key / "Edit...": select the slot in the Signal Chain tab, showing it
+  void ShowZoomMenu(float x, float y);
+  kernamp::BarState MakeBarState();
+  void BarClicked(kernamp::BarItem it, float x, float y);
+  void ToggleFold();
+  void SetZoomStep(int percent);                  // 0 = auto
   void ToggleRigManager();
   void ToggleDspInfo();
   void ImportKaos(const std::string& kaosPath);   // the "Import kaos.bin..." step without the file dialog
@@ -165,6 +180,15 @@ private:
   bool ConstrainEditorResize(int& w, int& h) const override;   // keep 1400:440
 #endif
   IPopupMenu mSizeMenu;
+  int mDockTab = 0;                  // 0 Library, 1 Signal Chain
+  bool mOverlayOpen = false;         // overlay mode: the active tab's content is shown over the rack
+  std::string mReadout;              // the bar's readout: the control touched last
+  std::string mBarRigPath;           // the bar's rig number is looked up when the rig changes
+  int mBarRigNum = 0;
+  std::vector<sample> mBypassDry;    // the dry input of the block, for the Bypass crossfade
+  float mBypassGain = 0.f;           // 0 = processed, 1 = dry
+  int mAppliedDesignH = 0;           // the window height last applied (ApplyLibraryView resizes only when it changes)
+  int mChainSel = 0;                 // the Signal Chain tab's selected slot (the state dump)
   IPopupMenu mRigMenu;
   IPopupMenu mModuleMenu;
   // A generic action menu (MenuRequested, the soft-key menus): entries carry their action; the item tag indexes mMenuActions.
@@ -318,6 +342,7 @@ private:
   // buffer is rendered on the worker while the host already prepares the next one (its time info included).
   struct BlockCtx { int nIn = 0, nOut = 0; double tempo = 120.0, ppq = 0.0; bool running = false, offline = false; };
   void ProcessBlockDirect(sample** inputs, sample** outputs, int nFrames, const BlockCtx& ctx);
+  void ProcessBlockMain(sample** inputs, sample** outputs, int nFrames);   // round D3: ProcessBlock without the Bypass crossfade
   void StartDspThread();                       // not real time: OnActivate, OnIdle (when the parameter is turned on)
   void ToggleDspThread();
   std::atomic<bool> mPipeReady{false};         // the worker exists and is set up for the current block size
