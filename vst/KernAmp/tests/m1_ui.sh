@@ -62,4 +62,11 @@ if [ "$INSTALL" = yes ]; then
     rm -rf "$d.new"; cp -R "$s" "$d.new" && rm -rf "$d" && mv "$d.new" "$d" && echo "installed $d"
   done
 fi
+if [ "$INSTALL" = yes ]; then   # an installer zip: App + VST3 (ad-hoc signed, arm64), copied to the owner's Desktop/Installers when the runner may write there
+  SHA=$(git -C "$W/src" rev-parse --short HEAD 2>/dev/null || echo build)
+  Z="$W/dist/KernAmp-D3-$SHA-macOS-arm64.zip"; rm -rf "$W/dist"; mkdir -p "$W/dist/pkg"
+  cp -R "$APP" "$V3" "$W/dist/pkg/" && printf 'KernAmp (round D3, %s), arm64, ad-hoc signed.\nCopy KernAmp.vst3 to ~/Library/Audio/Plug-Ins/VST3/ and KernAmp.app to Applications.\nIf macOS blocks them: xattr -dr com.apple.quarantine <the file>.\nThe firmware (kaos.bin) is not included: use Import kaos.bin... in the plug-in.\n' "$SHA" > "$W/dist/pkg/README.txt" \
+    && (cd "$W/dist/pkg" && ditto -c -k . "$Z" 2>/dev/null || zip -qry "$Z" .) && echo "installer $Z $(du -h "$Z" | cut -f1)"
+  mkdir -p "$HOME/Desktop/Installers" 2>/dev/null; cp "$Z" "$HOME/Desktop/Installers/" 2>/dev/null && echo "copied to Desktop/Installers" || echo "NOT copied to Desktop/Installers (no permission for the runner)"
+fi
 echo "done $(TZ=America/New_York date '+%-I:%M %p ET')"
