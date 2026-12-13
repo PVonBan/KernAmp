@@ -174,3 +174,20 @@ scratch folder. Branch from `release/2026-12-11`, merge back at the end (merge o
   groups are sub-rows under each section. Open: the Finder .wav drop and the window grow in a real host (Studio One) are
   untested by hand (the driver simulates the drop with the last hover point); see docs/CHECKLIST.md "Round D2". Next: the
   later rounds. Starter: repos: PVonBan/KernAmp branch release/2026-12-11, PVonBan/dci-core, PVonBan/dci-recorder8.
+- 2026-12-12 to 12-13, round D3 (Sonnet), started 6:18 AM ET, merged 6:2x PM ET (the M1 queue held the first run from 6:38 AM to 5:39 PM). Done (M1, branch
+  `round-d3`, merged into `release/2026-12-11`; no engine change, identity-gate MD5s unchanged, rack_e2e 288 passed / 1 failed = the known CC 17 0):
+  (1) the dock's top row is the shared DCI bar (fold, undo / redo | previous / rig name / next, favourite, library | A/B, readout, OUT,
+  Save, menu, zoom as one menu, Bypass); the bottom bar's Size... is gone; (2) tabs Library | Signal Chain with Overlay / Docked /
+  Hidden; window 1400 x 906 docked, 506 otherwise; (3) the chain strip in signal order with section tints, chips (type colour,
+  name, on / off switch), dashed "+ Add" slots, selection outline; (4) the left column follows the chip (effects with categories and
+  search, Amplifiers, Cabinets), click / arrows try, Enter keeps (one UNDO step for effects), Esc goes back; drag a row onto a
+  chip, chip onto chip swaps, chip out empties; (5) the editor with every parameter of the slot, own knobs, effect presets (.kfx in
+  `<first library folder>/Effect Presets`), Save amp / cab (full rig copy in `Saved Amps` / `Saved Cabinets`), cabinet IR file switch and
+  .wav drop; (6) rack stomp keys and Edit... select the slot in the Signal Chain tab; (7) Bypass = new host parameter (state version 7)
+  with a 5 ms crossfade to the dry input. Tests: `signal_chain_test` (new), a D3 block in `rack_e2e`, UI script `round_d3.txt` (52 dumps)
+  on the App; installed on the M1 as new bundles, an installer zip copied to Desktop/Installers. Decisions: dock header always present;
+  amp / cab keep is a step in the rig history (the UNDO key goes there when the panel has nothing to undo), not a panel UNDO step; accent
+  blue approximated as 0x8FB6F2; Library button toggles like the D2 Rig Manager button; IR-file switch re-applies the last IR (else asks
+  for a .wav). Open: the look of the new bar / chain tab was never looked at (the M1 runner cannot take screenshots): hand-check
+  `docs/CHECKLIST.md` "Round D3"; Bypass untried in a real host. Next: owner's look at the Signal Chain tab. Starter: repos:
+  PVonBan/KernAmp branch release/2026-12-11, PVonBan/dci-core, PVonBan/dci-recorder8.
