@@ -2177,7 +2177,7 @@ int main(int argc, char** argv) {
         check(e.PartTryBegin() && e.PartTryUse(other, false), "cabinet try: a cabinet of another rig plays");
         e.PartTryKeep();
         settle3(1);
-        check(!e.PartTryActive() && (size_t)e.RigBackCount() == back0 + 1, "cabinet keep: one step back in the rig history", std::to_string((size_t)e.RigBackCount()) + " vs " + std::to_string(back0));
+        check(!e.PartTryActive() && (size_t)e.RigBackCount() == std::min<size_t>(back0 + 1, 30), "cabinet keep: one step back in the rig history (the list holds 30)", std::to_string((size_t)e.RigBackCount()) + " vs " + std::to_string(back0));
         e.RigBack(1);
         settle3(1);
         check(e.Settings().rigPath == rig0, "cabinet keep: back goes to the rig as it was");
