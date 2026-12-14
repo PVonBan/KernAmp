@@ -114,9 +114,12 @@ iplug_add_plugin(${PROJECT_NAME}
     panel/ClickMenus.h
     panel/MorphView.cpp
     panel/DockBarView.cpp
+    panel/UpdateCheck.cpp
     panel/SignalChainView.cpp
     panel/MorphView.h
     panel/StatusBarView.h
+    panel/UpdateCheck.h
+    panel/VersionLabel.h
     panel/RackPanel.h
     KernAmp.h
     KernAmpConfig.cpp
@@ -295,6 +298,15 @@ set_target_properties(rack_ui_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUI
 add_executable(signal_chain_test tests/signal_chain_test.cpp panel/ChainModel.cpp panel/DockModel.cpp)
 target_include_directories(signal_chain_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(signal_chain_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+
+# update_check_test: the version label's update check (panel/UpdateCheck): version compare, release JSON, response handling. No network, no firmware, no iPlug2
+add_executable(update_check_test tests/update_check_test.cpp panel/UpdateCheck.cpp)
+target_include_directories(update_check_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(update_check_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+find_package(Threads)
+if(Threads_FOUND)
+  target_link_libraries(update_check_test PRIVATE Threads::Threads)
+endif()
 
 # part_library_test (round D2): the Amplifiers / Cabinets sections' gathering (panel/PartLibrary, RigPartDigest), no firmware, no iPlug2
 add_executable(part_library_test tests/part_library_test.cpp panel/Kipr.cpp panel/FirmwareUi.cpp panel/ArmDisplay.cpp panel/PartLibrary.cpp panel/RigLibrary.cpp)

@@ -229,6 +229,10 @@ KernAmp::KernAmp(const InstanceInfo& info)
     // The rack front panel: LEDs and LCD follow the panel model, which reads the user's own
     // firmware resources (fwDir) and rig -- see panel/PanelModel.h.
     pGraphics->AttachControl(new kernamp::RackPanel(rackB.GetFromTop(kernamp::RackPanel::kH), this), kCtrlPanel);
+    // the version label, top left of the panel (design units: the panel's corner is free there); click: version menu / check for updates
+    pGraphics->AttachControl(new kernamp::VersionLabel(IRECT(b.L + 14.f, b.T + 8.f, b.L + 214.f, b.T + 28.f), PLUG_VERSION_STR,
+      [this] { return mUpdate ? mUpdate->Status() : kernamp::UpdateStatus(); },
+      [this](float x, float y) { ShowVersionMenu(x, y); }), kCtrlVersion);
 
     // Bottom bar: BYOF/BYOR paths, status, and the NRPN debug sender.
     const IRECT bar = rackB.GetFromBottom(rackB.H() - kernamp::RackPanel::kH).GetPadded(-6.f);
@@ -1787,6 +1791,51 @@ void KernAmp::ShowMorphMenu(float x, float y)
   ShowActionMenu(kernamp::BuildMorphMenu(mRack), x, y);
 }
 
+// The version label's menu (2026-12-14). "Check for updates" asks GitHub for the latest release of KernAmp (panel/UpdateCheck.h:
+// only now, never at start-up); a newer one is offered as a link to its release page, nothing is downloaded or installed here.
+void KernAmp::CheckForUpdates()
+{
+  if (!mUpdate) mUpdate = std::make_unique<kernamp::UpdateChecker>(PLUG_VERSION_STR);
+  mUpdateAnnounced = kernamp::UpdateState::Checking;
+  mUpdate->Start();
+  mRack.ShowKnobValue("Update", "Checking...");
+}
+
+void KernAmp::ShowVersionMenu(float x, float y)
+{
+  mTestMenuName = "version";
+  std::vector<MenuEntry> m;
+  MenuEntry head;
+  head.label = std::string("KernAmp ") + PLUG_VERSION_STR;
+  m.push_back(head);
+  const kernamp::UpdateStatus s = mUpdate ? mUpdate->Status() : kernamp::UpdateStatus();
+  if (s.state != kernamp::UpdateState::Idle)
+  {
+    MenuEntry st;
+    st.label = s.text();
+    m.push_back(st);
+  }
+  MenuEntry check;
+  check.label = "Check for updates";
+  check.separatorBefore = true;
+  if (s.state != kernamp::UpdateState::Checking) check.action = [this] { CheckForUpdates(); };
+  m.push_back(check);
+  if (s.state == kernamp::UpdateState::Available && !s.url.empty())
+  {
+    MenuEntry dl;
+    dl.label = "Get KernAmp " + s.latest + " (opens the release page)";
+    const std::string url = s.url;
+    dl.action = [this, url] { if (IGraphics* g = GetUI()) g->OpenURL(url.c_str()); };
+    m.push_back(dl);
+  }
+  MenuEntry page;
+  page.label = "Open the releases page";
+  const std::string pageUrl = mUpdate ? mUpdate->ReleasesPage() : kernamp::UpdateChecker(PLUG_VERSION_STR).ReleasesPage();
+  page.action = [this, pageUrl] { if (IGraphics* g = GetUI()) g->OpenURL(pageUrl.c_str()); };
+  m.push_back(page);
+  ShowActionMenu(m, x, y);
+}
+
 void KernAmp::ShowStatusMenu(float x, float y)
 {
   mTestMenuName = "status";
@@ -2059,6 +2108,18 @@ void KernAmp::OnIdle()
 #if IPLUG_EDITOR
   EnforceIrCabinet();
   UpdateStatusText();
+  if (mUpdate && mUpdateAnnounced == kernamp::UpdateState::Checking)   // the check finished: say so once on the LCD
+  {
+    const kernamp::UpdateStatus us = mUpdate->Status();
+    if (us.state != kernamp::UpdateState::Checking)
+    {
+      mUpdateAnnounced = us.state;
+      mRack.ShowKnobValue("Update", us.state == kernamp::UpdateState::Available ? us.latest + " available" :
+                                    us.state == kernamp::UpdateState::UpToDate ? "Up to date" :
+                                    us.state == kernamp::UpdateState::NoRelease ? "No release yet" : "Check failed");
+      RedrawPanel();
+    }
+  }
   SyncPanelFromParams();
   // host tempo -> the panel model (and back over a tempo edited by hand); the DSP already has it
   if (mRack.FollowHostTempo()) FlushPanelWrites();
@@ -2776,6 +2837,7 @@ void KernAmp::RunUiTestStep()
     std::ofstream(mUiTestDir + "dropwav.txt") << "dropped " << tn << "\n";
   }
   else if (cmd == "rigmgr") { ToggleRigManager(); }   // the "Rig Manager" button
+  else if (cmd == "update") { CheckForUpdates(); }    // the version label's "Check for updates"
   else if (cmd == "dspinfo") { ToggleDspInfo(); }     // the "DSP Info" button
   else if (cmd == "rmlink") { ToggleRmLink(); }       // the "RM Link" button
   else if (cmd == "live") { ToggleLiveMode(); }       // the "Live" button

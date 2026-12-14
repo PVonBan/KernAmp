@@ -39,6 +39,8 @@
 #include "panel/ClickMenus.h"
 #include "panel/MorphView.h"
 #include "panel/StatusBarView.h"
+#include "panel/UpdateCheck.h"
+#include "panel/VersionLabel.h"
 #include "panel/DockBarView.h"
 #include "panel/SignalChainView.h"
 
@@ -96,7 +98,8 @@ enum EControlTags
   kCtrlMorph,     // the Morph key (CC 80 / CC 11) with the position bar; right-click: Morph menu
   kCtrlSegmentsBtn, // "Segments..." button: the folder with the user's DSP segment files
   kCtrlDockBar,   // round D3: the dock's header: the shared DCI bar and the tab row
-  kCtrlChain      // round D3: the dock's Signal Chain tab
+  kCtrlChain,     // round D3: the dock's Signal Chain tab
+  kCtrlVersion    // the version label in the panel's top left corner (click: version menu, check for updates)
 };
 
 using namespace iplug;
@@ -198,6 +201,11 @@ private:
   std::vector<MenuEntry> mTestMenu;
   std::string mTestMenuName;
   void ShowStatusMenu(float x, float y);
+  // the version label's menu and the update check (panel/UpdateCheck.h): only on a click, nothing at start-up
+  void ShowVersionMenu(float x, float y);
+  void CheckForUpdates();
+  std::unique_ptr<kernamp::UpdateChecker> mUpdate;
+  kernamp::UpdateState mUpdateAnnounced = kernamp::UpdateState::Idle;
   void ShowEffectButtonMenu(int index, float x, float y);
   void ShowMorphMenu(float x, float y);
   IPopupMenu mActionMenu;
