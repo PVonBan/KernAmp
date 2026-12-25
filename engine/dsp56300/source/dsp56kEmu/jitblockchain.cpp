@@ -384,7 +384,7 @@ namespace dsp56k
 				return e.block;
 			}
 
-			if (!_allowCreate)
+			if (!_allowCreate || m_jit.compileBudgetSpent())
 				return nullptr;
 
 			// If we jump into the middle of an existing block, this block needs to be regenerated.

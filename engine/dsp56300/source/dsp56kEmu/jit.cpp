@@ -177,8 +177,32 @@ namespace dsp56k
 		delete m_rt;
 	}
 
+	bool Jit::mayInterpret(const TWord _pc) const
+	{
+		// loop ends are only handled by compiled code here, and interrupt vectors have their own rules
+		if(_pc < Vba_End || (m_dsp.regs().sr.var & SR_LF) || m_dsp.getProcessingMode() != DSP::Default)
+			return false;
+		TWord opA, opB;
+		m_dsp.memory().getOpcode(_pc, opA, opB);
+		if(const auto* info = m_dsp.opcodes().findNonParallelOpcodeInfo(opA))
+		{
+			const auto i = info->m_instruction;
+			if(i >= Do_ea && i <= DorForever)   // the interpreter would run the whole loop without peripherals
+				return false;
+		}
+		return true;
+	}
+
 	void Jit::create(TWord _pc, bool _execute)
 	{
+		if(_execute && compileBudgetSpent() && mayInterpret(_pc))
+		{
+			++m_interpreted;
+			m_dsp.interpretOne();
+			checkModeChange();
+			return;
+		}
+		spendCompileBudget();
 		m_currentChain->create(_pc, _execute);
 	}
 

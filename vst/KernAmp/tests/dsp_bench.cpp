@@ -70,7 +70,9 @@ int main(int argc, char** argv) {
     const size_t n = std::min(block, frames - done);
     for (size_t i = 0; i < n; ++i) in[i] = (int32_t)(0.1 * 8388607.0 * std::sin(2 * M_PI * toneHz * (double)(ph++) / 44100.0));
     if (switchRig && *switchRig && done >= nextSwitch) {
-      e.SelectRig(switchCount % 2 == 0 ? std::string(switchRig) : rigA);
+      std::vector<std::string> list; { std::string all = switchRig, one; for (char c : all + "|") if (c == '|') { if (!one.empty()) list.push_back(one); one.clear(); } else one += c; }
+      list.push_back(rigA);
+      e.SelectRig(list[switchCount % list.size()]);
       e.Idle(0);
       ++switchCount;
       if (switchCount > 1) printf("  change %zu: worst block %.0f %% at +%zu frames, JIT blocks made %llu (%llu in that block)\n", switchCount - 1,

@@ -59,6 +59,13 @@ namespace dsp56k
 		uint64_t getBlocksCreated() const { return m_blocksCreated; }
 		void countBlockCreated() { ++m_blocksCreated; }
 
+		// EXPERIMENT: blocks that may still be compiled before the budget is renewed (-1 = no limit). Without budget an
+		// instruction outside any loop and interrupt vector is interpreted instead, and compiled on a later visit.
+		void setCompileBudget(const int _n) { m_compileBudget = _n; }
+		bool compileBudgetSpent() const { return m_compileBudget == 0; }
+		void spendCompileBudget() { if(m_compileBudget > 0) --m_compileBudget; }
+		uint64_t getInterpretedCount() const { return m_interpreted; }
+
 		void run(TWord _pc) noexcept;
 		void runCheckPMemWrite(TWord _pc) noexcept;
 		void runCheckPMemWriteAndModeChange(TWord _pc) noexcept;
@@ -86,6 +93,9 @@ namespace dsp56k
 		}
 
 		void create(TWord _pc, bool _execute);
+		bool mayInterpret(TWord _pc) const;
+		int m_compileBudget = -1;
+		uint64_t m_interpreted = 0;
 		void recreate(TWord _pc);
 
 		void addLoop(const JitBlockInfo& _info);

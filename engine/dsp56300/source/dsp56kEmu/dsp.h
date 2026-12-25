@@ -300,6 +300,15 @@ namespace dsp56k
 				m_jit.handleStaleCode();
 		}
 
+		// one instruction without the interrupt function: for the JIT, which has run it already
+		void interpretOne()
+		{
+			pcCurrentInstruction = reg.pc.toWord();
+			m_srCurrentInstruction = reg.sr.toWord();
+			const auto op = fetchPC();
+			execOp(op);
+		}
+
 		ASMJIT_FORCE_INLINE void execInterpreter() noexcept
 		{
 			m_interruptFunc(this);

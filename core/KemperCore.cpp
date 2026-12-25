@@ -108,6 +108,7 @@ struct KemperCore::Impl {
     // round C: blocks compiled within a second of a live rig change are compiled without the JIT optimizer (see sendSysEx)
     size_t lightUntil = 0;           // frame the optimizer comes back on (0 = on)
     bool lightCompile = true;        // KemperCoreConfig::jitLightCompileOnRigChange, KERNAMP_LIGHTCHANGE
+    int compileBudget = [] { const char* e = std::getenv("KERNAMP_JITBUDGET"); return e && *e ? std::atoi(e) : -1; }();   // EXPERIMENT: blocks per 32 frames after a rig change
     void setOptimizer(bool on) { auto c = dsp.getJit().getConfig(); if (c.enableOptimizer != on) { c.enableOptimizer = on; dsp.getJit().setConfig(c); } }
     std::unordered_map<uint32_t, uint64_t> pcHist;
     bool pcHistOn = [] { const char* e = std::getenv("KERNAMP_PCHIST"); return e && *e == '1'; }();
@@ -588,6 +589,8 @@ void KemperCore::renderBlock(const int32_t* in, int32_t* outL, int32_t* outR, si
     auto& d = *m_impl;
 
     if (d.lightUntil && d.currentFrame >= d.lightUntil) { d.lightUntil = 0; d.setOptimizer(d.cfg.jitOptimizer); }
+    if (d.compileBudget >= 0)   // EXPERIMENT: only within the second after a live rig change
+        d.dsp.getJit().setCompileBudget(d.lightUntil ? d.compileBudget * (int)std::max<size_t>(1, n / 32) : -1);
     d.rxBuf = in;
     d.rxLen = in ? n : 0;
     d.txBufL = outL;
