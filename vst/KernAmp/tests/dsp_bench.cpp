@@ -19,6 +19,7 @@
 #include <vector>
 
 using namespace kernamp;
+#include "dsp56kEmu/jit.h"
 #ifdef KERNAMP_PERIPH_STATS
 namespace dsp56k { extern uint64_t g_periphMinSource[6], g_periphDelaySum[6], g_skipStats[6]; }
 #endif
@@ -66,6 +67,9 @@ int main(int argc, char** argv) {
   size_t done = 0, ph = 0;
   double renderSec = 0, worstBlock = 0, worstLater = 0;   // worstLater: after the first second
   size_t laterBlocks = 0, over50 = 0, over100 = 0;          // after the first second: blocks above 50 / 100 % of their time
+  // TEMPORARY: program memory as it is when warm-up ends, to tell whether the blocks of the first rig change were there already
+  std::vector<uint32_t> snap(0x100000);
+  if (switchRig && *switchRig) if (KemperCore* c = e.BeginBlock(true)) { for (uint32_t a = 0; a < snap.size(); ++a) snap[a] = c->readMemory('P', a); e.EndBlock(); }
   while (done < frames) {
     const size_t n = std::min(block, frames - done);
     for (size_t i = 0; i < n; ++i) in[i] = (int32_t)(0.1 * 8388607.0 * std::sin(2 * M_PI * toneHz * (double)(ph++) / 44100.0));
@@ -84,7 +88,13 @@ int main(int argc, char** argv) {
     KemperCore* core = e.BeginBlock(true);
     if (core && switchRig && *switchRig) e.DrainWrites(*core);   // the ring carries the rig change (as in the plug-in)
     const unsigned long long jb0 = core ? core->jitBlocksCreated() : 0;
+    dsp56k::g_jitTrace = core && switchCount == 1 && done < switchUntil;
     if (core) core->renderBlock(in.data(), l.data(), r.data(), n);
+    if (core) for (const auto& t : dsp56k::g_jitTraceLog) {
+      unsigned same = 0; for (uint32_t i = 0; i < t.len; ++i) same += core->readMemory('P', t.pc + i) == snap[t.pc + i];
+      printf("JITNEW at +%zu pc %06x words %u same-as-warmup %u run %d seen-before %d reused %d\n", done - changeAt, t.pc, t.len, same, t.execute, t.seenBefore, t.reused);
+    }
+    dsp56k::g_jitTraceLog.clear();
     const unsigned long long jbn = core ? core->jitBlocksCreated() - jb0 : 0;
     if (core && tunerProbe) e.AfterRender(*core);
     e.EndBlock();
