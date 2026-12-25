@@ -1124,6 +1124,9 @@ int main(int argc, char** argv) {
       const int en = fw.nrpnFor(stompP(slot, "[EnableParam]"));
       const int was = e.Model().Value(en);
       const size_t led = ledOf[slot];
+      // The rig may carry the module switched off. A CC that changes nothing sends nothing to the DSP, so start from
+      // "on": only then does "CC n 0" have a write to look for (it failed on such a rig, seen since round B).
+      if (!was) { e.HandleMidiCC(ccSlot, 1); e.Flush(nullptr); R.render(1); }
       check(e.HandleMidiCC(ccSlot, 0), "CC " + std::to_string(ccSlot) + " handled");
       e.Flush(nullptr);
       R.render(1);
