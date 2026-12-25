@@ -36,14 +36,24 @@ to a framework with solid Linux support (large).
   the firmware uses (single-instruction DO loops, the FIR MAC loop, frame-sync waits, interrupts, bridged-RAM code
   writes), run JIT vs interpreter in CI, would catch JIT regressions on every push.
 
-## 4. CPU spike on the first live rig change at very small buffers
-At a 32-frame host buffer, the one audio block in which a live rig change runs firmware code not yet compiled by the JIT
-(the first change to a given rig, or code the change rewrote) takes about 100 % of the block's budget; 64 frames and up stay
-under about 73 %. Already done: blocks compiled in the second after a change skip the JIT optimizer
-(`jitLightCompileOnRigChange`: 149-159 % down to 95-103 %, output bit-identical). Tried without gain: a warm-up rig change
-at boot (changes the output), capping block length. Next step: cache compiled blocks by the code they hold, so code
-rewritten back to something already seen reuses its block; JIT blocks link to each other, so this is a larger engine change.
-Measure with `KERNAMP_BENCHSWITCH=<rig2>` in `dsp_bench` (a change every 2 s, worst block in the 0.5 s after each).
+## 4. CPU spikes on the first live rig change at small buffers
+When a live rig change runs firmware code the JIT has not compiled yet, the whole compile lands in one audio block. Measured
+on an M1 (2026-12-25; `dsp_bench`, Pea V 6505 #2 changing through nine factory rigs, worst block as a share of its time):
+
+| host buffer (frames) | 32 | 64 | 128 | 256 |
+|---|---|---|---|---|
+| worst change | 361 % | 184 % | 120 % | 81 % |
+| most changes | 47-100 % | 38-68 % | 32-55 % | 29-46 % |
+
+So some first changes drop out even at 128 frames (the earlier "about 100 % at 32, under 73 % from 64" came from one pair of
+rigs). The worst case compiles about 180 blocks in one audio block, about 3 ms. Much of that code arrives with the new rig,
+so compiling ahead at warm-up cannot cover it; some is code already compiled, compiled again for another processor mode.
+
+Tried 2026-12-25 and dropped (branch `tmp/jit-budget`): limit compiles per audio block and interpret the rest. The output
+was no longer bit-identical, the worst case stayed above 190 % at 32 frames, and with a limit of 0 or 1 nearly every block
+afterwards ran over time. Also tried earlier without gain: a warm-up rig change (changes the output), capping block length.
+Not tried: faster code generation; letting the "DSP on its own thread" option buffer several blocks (absorbs the spike, adds
+latency). Measure with `KERNAMP_BENCHSWITCH=<rig2>` in `dsp_bench`.
 Also reported on the original project (HYP0x08/KernAmp pull request #3).
 
 ## 5. Comparison with a real Kemper Profiler

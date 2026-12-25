@@ -174,3 +174,6 @@ scratch folder. Branch from `release/2026-12-11`, merge back at the end (merge o
   groups are sub-rows under each section. Open: the Finder .wav drop and the window grow in a real host (Studio One) are
   untested by hand (the driver simulates the drop with the last hover point); see docs/CHECKLIST.md "Round D2". Next: the
   later rounds. Starter: repos: PVonBan/KernAmp branch release/2026-12-11, PVonBan/dci-core, PVonBan/dci-recorder8.
+
+- 2026-12-25: fixed the `rack_e2e` CC 17 failure (a test fault: the module was already off in that rig; 289/0 on the M1). Rig-change
+  spikes measured across nine rigs are worse than recorded (up to 361 % at 32 frames, 120 % at 128); not fixed, see HELP_WANTED item 4.
