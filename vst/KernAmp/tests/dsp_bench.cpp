@@ -19,6 +19,8 @@
 #include <vector>
 
 using namespace kernamp;
+#include "dsp56kEmu/jit.h"
+#include <set>
 #ifdef KERNAMP_PERIPH_STATS
 namespace dsp56k { extern uint64_t g_periphMinSource[6], g_periphDelaySum[6], g_skipStats[6]; }
 #endif
@@ -27,6 +29,7 @@ int main(int argc, char** argv) {
   if (argc < 4) { fprintf(stderr, "usage: dsp_bench <segDir> <unpack-dir> <rig.kipr> [seconds=10] [block=512] [out.raw]\n"); return 2; }
   const double seconds = argc > 4 ? atof(argv[4]) : 10.0;
   const size_t block = argc > 5 ? (size_t)atoi(argv[5]) : 512;
+  dsp56k::g_jitTrace = true;
   RackEngine e;
   RackSettings s;
   s.segDir = argv[1];
@@ -66,11 +69,18 @@ int main(int argc, char** argv) {
   size_t done = 0, ph = 0;
   double renderSec = 0, worstBlock = 0, worstLater = 0;   // worstLater: after the first second
   size_t laterBlocks = 0, over50 = 0, over100 = 0;          // after the first second: blocks above 50 / 100 % of their time
+  std::set<std::pair<uint32_t, uint32_t>> warmPairs; std::set<uint32_t> warmModes;
+  for (const auto& t : dsp56k::g_jitTraceLog) { warmPairs.insert({t.pc, t.mode}); warmModes.insert(t.mode); }
+  printf("WARM compiles %zu modes %zu:", dsp56k::g_jitTraceLog.size(), warmModes.size()); for (auto m : warmModes) printf(" %08x", m); printf("\n");
+  for (const auto& p : warmPairs) if (p.first == 0x44 || (p.first >= 0xa3e && p.first <= 0xa52)) printf("WARMPAIR pc %06x mode %08x\n", p.first, p.second);
+  dsp56k::g_jitTraceLog.clear();
   while (done < frames) {
     const size_t n = std::min(block, frames - done);
     for (size_t i = 0; i < n; ++i) in[i] = (int32_t)(0.1 * 8388607.0 * std::sin(2 * M_PI * toneHz * (double)(ph++) / 44100.0));
     if (switchRig && *switchRig && done >= nextSwitch) {
-      e.SelectRig(switchCount % 2 == 0 ? std::string(switchRig) : rigA);
+      std::vector<std::string> list; { std::string all = switchRig, one; for (char c : all + "|") if (c == '|') { if (!one.empty()) list.push_back(one); one.clear(); } else one += c; }
+      list.push_back(rigA);
+      e.SelectRig(list[switchCount % list.size()]);
       e.Idle(0);
       ++switchCount;
       if (switchCount > 1) printf("  change %zu: worst block %.0f %% at +%zu frames, JIT blocks made %llu (%llu in that block)\n", switchCount - 1,
@@ -85,6 +95,9 @@ int main(int argc, char** argv) {
     if (core && switchRig && *switchRig) e.DrainWrites(*core);   // the ring carries the rig change (as in the plug-in)
     const unsigned long long jb0 = core ? core->jitBlocksCreated() : 0;
     if (core) core->renderBlock(in.data(), l.data(), r.data(), n);
+    for (const auto& t : dsp56k::g_jitTraceLog)
+      printf("JITNEW change %zu at +%zu pc %06x words %u mode %08x us %.1f seen %d reused %d\n", switchCount, done - changeAt, t.pc, t.len, t.mode, t.ns / 1000.0, t.seenBefore, t.reused);
+    dsp56k::g_jitTraceLog.clear();
     const unsigned long long jbn = core ? core->jitBlocksCreated() - jb0 : 0;
     if (core && tunerProbe) e.AfterRender(*core);
     e.EndBlock();

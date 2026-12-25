@@ -1,4 +1,6 @@
 #pragma once
+#include <cstdint>
+#include <vector>
 
 #include <memory>
 
@@ -28,6 +30,11 @@ namespace asmjit
 
 namespace dsp56k
 {
+	// TEMPORARY (rig-change measurement, to be reverted): blocks compiled while g_jitTrace is set
+	struct JitTraceEntry { uint32_t pc, len; bool execute, seenBefore, reused; uint32_t mode, ns; };
+	extern bool g_jitTrace;
+	extern std::vector<JitTraceEntry> g_jitTraceLog;
+
 	struct DspRegs;
 	struct JitBlockInfo;
 	class DSP;
