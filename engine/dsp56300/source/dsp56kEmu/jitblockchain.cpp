@@ -11,14 +11,8 @@
 #include "asmjit/core/jitruntime.h"
 #include "jitblockemitter.h"
 
-#include <set>
-
 namespace dsp56k
 {
-	bool g_jitTrace = false;   // TEMPORARY
-	std::vector<JitTraceEntry> g_jitTraceLog;
-	static std::set<TWord> g_jitSeen;
-
 	void funcRun(JitDspPtr* _jit, TWord _pc) noexcept;
 	void funcCreate(JitDspPtr* _jit, TWord _pc) noexcept;
 	void funcRecreate(JitDspPtr* _jit, TWord _pc) noexcept;
@@ -199,7 +193,6 @@ namespace dsp56k
 
 					occupyArea(cacheEntry.block);
 
-					if(g_jitTrace) g_jitTraceLog.push_back({_pc, cacheEntryLen, _execute, true, true});
 					if(_execute)
 						exec(_pc);
 					return;
@@ -208,11 +201,6 @@ namespace dsp56k
 		}
 
 		emit(_pc);
-
-		{
-			const bool seen = !g_jitSeen.insert(_pc).second;
-			if(g_jitTrace && m_jitCache[_pc].block) g_jitTraceLog.push_back({_pc, static_cast<uint32_t>(m_jitCache[_pc].block->getPMemSize()), _execute, seen, false});
-		}
 
 		if(m_generatingBlocks.empty() && !m_loopEndsToForget.empty())
 		{
