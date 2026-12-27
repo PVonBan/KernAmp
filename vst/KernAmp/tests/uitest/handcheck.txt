@@ -1,0 +1,53 @@
+# The three bugs of the Mac hand check of 2026-12-27. @SCRATCH@ = the scratch folder made by m1_ui.sh.
+waitready
+wait 4000
+mode 2
+wait 2500
+libview docked
+wait 800
+# --- 1: Factory Rigs right after Amplifiers / Cabinets, with one real click (rm.rows must not be 0)
+dump h00_factory_start
+section 1
+wait 1500
+treeclick Factory Rigs
+wait 800
+dump h01_factory_after_amps
+section 2
+wait 1500
+treeclick Factory Rigs
+wait 800
+dump h02_factory_after_cabs
+# --- 2: an IR in use stays the only cabinet through an A/B compare (cab.switch 0 while ir.active is set)
+irfolder @SCRATCH@/IR
+wait 500
+irload 0
+wait 1200
+dump h10_ir
+dock bar ab
+wait 800
+dump h11_ir_compare
+dock bar ab
+wait 800
+dump h12_ir_back
+irclear
+wait 800
+dump h13_kemper_again
+# an IR chosen while comparing: the compare ends, the cabinet goes off
+dock tab chain
+wait 500
+chain select A
+chain act type 1
+wait 800
+dock bar ab
+wait 500
+irload 0
+wait 1200
+dump h14_ir_during_compare
+irclear
+wait 800
+dock bar undo
+wait 200
+dump h20_undo_type
+dock bar redo
+wait 200
+dump h21_redo_type

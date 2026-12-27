@@ -160,7 +160,8 @@ void RigManagerView::rebuildTree() {
   if (m_partMode) refreshParts();
 }
 
-void RigManagerView::selectFolder(const std::string& dir) {
+// By value: callers pass a path held in m_tree, which rebuildTree() replaces.
+void RigManagerView::selectFolder(std::string dir) {
   if (m_partMode) { m_partMode = 0; rebuildTree(); }
   m_irMode = false;
   m_treeFolder = dir;
@@ -186,6 +187,18 @@ void RigManagerView::addFolderPath(const std::string& dir) {
   m_note = "added " + LocationLabel(dir);
   rebuildTree();
   selectFolder(list.back());
+}
+
+bool RigManagerView::TestClickTree(const std::string& label) {
+  for (int i = m_treeScroll; i < (int)m_tree.size() && i < m_treeScroll + treeRows(); ++i)
+    if (m_tree[(size_t)i].label == label) {
+      const float x = treeRect().MW(), y = treeRect().T + (i - m_treeScroll + 0.5f) * kTreeRowH;
+      const IMouseMod mod;
+      OnMouseDown(x, y, mod);
+      OnMouseUp(x, y, mod);
+      return true;
+    }
+  return false;
 }
 
 // Test driver (UI test script): a drag of list row `row` onto the folder `folder` in the tree, through the real mouse handlers
@@ -222,7 +235,7 @@ void RigManagerView::addIrFolder() {
   selectIrFolder(list.back());
 }
 
-void RigManagerView::selectIrFolder(const std::string& dir) {
+void RigManagerView::selectIrFolder(std::string dir) {   // by value, as selectFolder
   if (m_partMode) { m_partMode = 0; rebuildTree(); }
   m_irMode = true;
   m_irFolder = dir;
@@ -420,6 +433,18 @@ void RigManagerView::Draw(IGraphics& g) {
     g.FillRect(IColor(255, 16, 17, 19), tr);
     g.DrawLine(kLine, tr.R, tr.T, tr.R, mRECT.B);
     const int tn = treeRows();
+    // a name too long for its row ends in an ellipsis, so it never runs into the count (or past the pane)
+    auto name = [&](const IText& t, std::string s, const IRECT& r) {
+      auto width = [&](const std::string& v) { IRECT m; g.MeasureText(t, v.c_str(), m); return m.W(); };
+      if (width(s) > r.W()) {
+        while (!s.empty() && width(s + "\xE2\x80\xA6") > r.W()) {
+          while (s.size() > 1 && ((unsigned char)s.back() & 0xC0) == 0x80) s.pop_back();   // a whole UTF-8 character
+          s.pop_back();
+        }
+        s += "\xE2\x80\xA6";
+      }
+      g.DrawText(t, s.c_str(), r);
+    };
     for (int i = 0; i < tn && m_treeScroll + i < (int)m_tree.size(); ++i) {
       const LibraryNode& nd = m_tree[(size_t)(m_treeScroll + i)];
       const IRECT rr(tr.L, tr.T + i * kTreeRowH, tr.R, tr.T + (i + 1) * kTreeRowH);
@@ -432,8 +457,8 @@ void RigManagerView::Draw(IGraphics& g) {
           continue;
         }
         if (onSec) { g.FillRect(kSel, rr); g.FillRect(kAccent, IRECT(rr.L, rr.T, rr.L + 3, rr.B)); }
-        g.DrawText(IText(nd.caption ? 10.f : 12.f, nd.caption ? IColor(255, 120, 124, 132) : onSec ? kText : kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle),
-                   nd.label.c_str(), IRECT(rr.L + 12.f + 12.f * (float)(nd.depth - 1), rr.T, rr.R - 44, rr.B));
+        name(IText(nd.caption ? 10.f : 12.f, nd.caption ? IColor(255, 120, 124, 132) : onSec ? kText : kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle),
+             nd.label, IRECT(rr.L + 12.f + 12.f * (float)(nd.depth - 1), rr.T, rr.R - 44, rr.B));
         if (!nd.caption) g.DrawText(IText(11.f, kDim, "Roboto-Regular", EAlign::Far, EVAlign::Middle), std::to_string(nd.rigs).c_str(), IRECT(rr.L, rr.T, rr.R - 10, rr.B));
         continue;
       }
@@ -445,8 +470,8 @@ void RigManagerView::Draw(IGraphics& g) {
       const bool on = nd.ir ? (m_irMode && nd.path == m_irFolder) : (!m_irMode && !m_partMode && nd.path == m_engine.BrowseFolder());
       if (on) { g.FillRect(kSel, rr); g.FillRect(kAccent, IRECT(rr.L, rr.T, rr.L + 3, rr.B)); }
       const float ind = 12.f + 14.f * (float)nd.depth;
-      g.DrawText(IText(nd.location ? 13.f : 12.f, nd.location || on ? kText : kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle),
-                 ((nd.location ? "" : "\xE2\x96\xB8 ") + nd.label).c_str(), IRECT(rr.L + ind, rr.T, rr.R - 44, rr.B));
+      name(IText(nd.location ? 13.f : 12.f, nd.location || on ? kText : kDim, "Roboto-Regular", EAlign::Near, EVAlign::Middle),
+           (nd.location ? "" : "\xE2\x96\xB8 ") + nd.label, IRECT(rr.L + ind, rr.T, rr.R - 44, rr.B));
       g.DrawText(IText(11.f, kDim, "Roboto-Regular", EAlign::Far, EVAlign::Middle), std::to_string(nd.rigs).c_str(),
                  IRECT(rr.L, rr.T, rr.R - 10, rr.B));
     }

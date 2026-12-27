@@ -89,6 +89,34 @@ int main() {
   pm.SetCompare(true);    // nothing edited: nothing to compare
   CHECK(!pm.Comparing());
 
+  // ---- UNDO names a grouped step by its first change (a type change by the type, not by a default), as REDO does
+  {
+    PanelModel g;
+    g.SetRig(&rig);
+    g.ApplyValues({{1280, 1}, {1281, 2}, {1282, 3}}, true);
+    CHECK(g.UndoNrpn() == 1280);
+    g.Undo();
+    CHECK(g.UndoNrpn() == -1 && g.RedoNrpn() == 1280);
+  }
+
+  // ---- A/B compare leaves a held parameter alone (the cabinet switch while an IR is the cabinet)
+  {
+    PanelModel g;
+    g.SetRig(&rig);
+    g.SetValue(1280, 9);
+    g.SyncValue(1282, 0);   // switched off from outside the rig; stored as 7
+    g.HoldInCompare(1282, true);
+    (void)g.TakePendingWrites();
+    g.SetCompare(true);
+    CHECK(g.Comparing() && g.Value(1280) == 5 && g.Value(1282) == 0);
+    for (const auto& nv : g.TakePendingWrites()) CHECK(nv.first != 1282);
+    g.SetCompare(false);
+    CHECK(g.Value(1280) == 9 && g.Value(1282) == 0);
+    g.HoldInCompare(1282, false);
+    g.SetCompare(true);
+    CHECK(g.Value(1282) == 7);
+  }
+
   // ---- slots an effect may be dragged into (the module-key menu's type ranges)
   CHECK(RackEngine::SlotAccepts(Module::StompA, 1) && RackEngine::SlotAccepts(Module::X, 150) && RackEngine::SlotAccepts(Module::Mod, 180));
   CHECK(RackEngine::SlotAccepts(Module::Delay, 150) && !RackEngine::SlotAccepts(Module::Delay, 1) && !RackEngine::SlotAccepts(Module::Delay, 180));

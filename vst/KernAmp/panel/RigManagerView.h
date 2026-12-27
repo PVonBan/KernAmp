@@ -80,6 +80,8 @@ class RigManagerView : public iplug::igraphics::IControl {
   void TestAddFolder(const std::string& dir) { addFolderPath(dir); }
   void TestSelectFolder(const std::string& dir) { selectFolder(dir); }
   bool TestDrag(int row, const std::string& folder, bool alt);
+  // A real mouse click on the tree row with this label (the handler gets the tree's own node, as for a user).
+  bool TestClickTree(const std::string& label);
   // Round D2: the UI test driver drags a row (any section) to a point in the window, through the real mouse handlers.
   bool TestDragTo(int row, float x, float y);
   void TestSelectSection(int section, const std::string& group);   // 0 rigs (the folder shown), 1 amplifiers, 2 cabinets
@@ -123,7 +125,7 @@ class RigManagerView : public iplug::igraphics::IControl {
   void importFolder();
   void addFolder();
   void rebuildTree();             // rescan the library folders
-  void selectFolder(const std::string& dir);
+  void selectFolder(std::string dir);
   iplug::igraphics::IRECT treeRect() const;
   iplug::igraphics::IRECT addRect() const;
   int treeRows() const;
@@ -151,7 +153,7 @@ class RigManagerView : public iplug::igraphics::IControl {
   void saveColumns();
   void addIrFolder();
   void addFolderPath(const std::string& dir);
-  void selectIrFolder(const std::string& dir);
+  void selectIrFolder(std::string dir);
   void refreshIr();
   void loadIrRow(int row);
   void auditionIrRow(int row);                               // plays the IR without choosing it; the same row again stops

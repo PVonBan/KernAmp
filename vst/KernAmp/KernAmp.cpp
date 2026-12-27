@@ -716,6 +716,11 @@ std::string KernAmp::SetIr(const std::string& path, bool remember)
     slot->conv.reset(new kernamp::IrConvolver(ir.taps));
     slot->path = path;
   }
+  if (before.empty() != path.empty())   // the cabinet changes hands: an A/B compare ends first (the edits play again)
+  {
+    if (mRack.Comparing()) { mRack.Model().SetCompare(false); FlushPanelWrites(); }
+    mRack.Model().HoldInCompare(kParamNRPN[kCabinet], !path.empty());   // a later compare leaves the switch off
+  }
   if (before.empty() && !path.empty())   // the Kemper cabinet goes off, and comes back to this value on clearing
   {
     mIrPrevCabinet = GetParam(kCabinet)->Value() > 0.5 ? 1 : 0;
@@ -2573,6 +2578,7 @@ void KernAmp::DumpUiTestState(const std::string& name)
     auto* pn = gr ? dynamic_cast<kernamp::RackPanel*>(gr->GetControlWithTag(kCtrlPanel)) : nullptr;
     o << "tooltip " << (pn ? pn->TooltipShown() : std::string()) << "\n";
   }
+  o << "cab.switch " << (GetParam(kCabinet)->Value() > 0.5 ? 1 : 0) << " comparing " << (mRack.Comparing() ? 1 : 0) << "\n";
   o << "ir.active " << ActiveIr() << "\nir.audition " << (mIrAudition ? "1 " + mIrAuditionBase : std::string("0")) << "\nir.state " << IrForState() << "\n";
   {
     IGraphics* gr = GetUI();
@@ -2678,6 +2684,8 @@ void KernAmp::RunUiTestStep()
   else if (cmd == "irstop") { StopIrAudition(); }
   else if (cmd == "rmaddfolder") { std::string p; std::getline(in >> std::ws, p); if (rigMgr) rigMgr->TestAddFolder(p); }   // "Add Folder..." with a path
   else if (cmd == "rmfolder") { std::string p; std::getline(in >> std::ws, p); if (rigMgr) rigMgr->TestSelectFolder(p); }    // a click on a folder
+  else if (cmd == "treeclick") { std::string l; std::getline(in >> std::ws, l); if (rigMgr && !rigMgr->TestClickTree(l)) mRack.ShowKnobValue("treeclick", "no row " + l); }
+  else if (cmd == "irclear") { SetIr(""); }   // the "Kemper Cabinet" button
   else if (cmd == "rmdrag")   // rmdrag <row> [alt] <folder>: drag a list row onto a folder in the tree (Alt = copy)
   {
     int row = 0; std::string w, p;

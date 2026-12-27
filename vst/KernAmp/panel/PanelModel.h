@@ -17,6 +17,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -202,7 +203,9 @@ class PanelModel {
   // double-click on a knob goes back to (2026-11-20)
   int LoadedValue(int nrpn, int def = -1) const { auto it = m_loaded.find(nrpn); return it == m_loaded.end() ? def : it->second; }
   bool CanUndo() const { return !m_undo.empty(); }
-  int UndoNrpn() const { return m_undo.empty() ? -1 : m_undo.back().nrpn; }   // what UNDO / REDO would change
+  // What UNDO / REDO would change. A grouped step is named by its first change (a type change by the type, not by the last
+  // default it set): the first of the group on the undo stack, which is the back of the redo stack.
+  int UndoNrpn() const;
   int RedoNrpn() const { return m_redo.empty() ? -1 : m_redo.back().nrpn; }
   bool CanRedo() const { return !m_redo.empty(); }
   void Undo();
@@ -215,6 +218,9 @@ class PanelModel {
   // kept (no undo step, STORE still has them); off, the edits play again. Any edit or undo ends the compare first.
   void SetCompare(bool on);
   bool Comparing() const { return m_compare; }
+  // A parameter the compare leaves as it is, because something outside the rig decides it (the Kemper cabinet switch while
+  // an impulse response is the cabinet: the stored "on" would put two cabinets in series).
+  void HoldInCompare(int nrpn, bool hold) { if (hold) m_compareHold.insert(nrpn); else m_compareHold.erase(nrpn); }
 
   // ---- dialog: replaces the soft-button tabs and the page body until closed ----
   void ShowDialog(const std::string& title, const std::string& text, const std::array<std::string, 4>& buttons);
@@ -256,6 +262,7 @@ class PanelModel {
   const FirmwareUi* m_fw = nullptr;
   const KiprRig* m_rig = nullptr;
   std::map<int, int> m_values;                 // nrpn -> 14-bit value
+  std::set<int> m_compareHold;   // HoldInCompare
   std::map<int, int> m_loaded;   // the rig's values as loaded / last stored (LoadedValue)
   std::vector<std::pair<int, int>> m_pending;
   Module m_open = Module::Count;               // Count = home page

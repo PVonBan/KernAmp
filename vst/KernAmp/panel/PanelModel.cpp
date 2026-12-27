@@ -125,6 +125,14 @@ void PanelModel::Undo() {
   } while (g && !m_undo.empty() && m_undo.back().group == g);
 }
 
+int PanelModel::UndoNrpn() const {
+  if (m_undo.empty()) return -1;
+  size_t start = m_undo.size() - 1;
+  const int g = m_undo[start].group;
+  while (g && start > 0 && m_undo[start - 1].group == g) --start;
+  return m_undo[start].nrpn;
+}
+
 std::vector<PanelModel::HistoryStep> PanelModel::UndoHistory(size_t max) const {
   std::vector<HistoryStep> out;
   size_t end = m_undo.size();
@@ -143,6 +151,7 @@ void PanelModel::SetCompare(bool on) {
   if (on == m_compare || (on && m_edited.empty())) return;
   m_compare = on;
   for (const auto& kv : m_edited) {
+    if (m_compareHold.count(kv.first)) continue;
     const int v = on ? LoadedValue(kv.first, -1) : kv.second;
     if (v < 0 || Value(kv.first, -1) == v) continue;
     m_values[kv.first] = v;
