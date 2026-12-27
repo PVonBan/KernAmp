@@ -31,20 +31,20 @@ wait 800
 irload 0
 wait 1200
 dump h10_ir
-dock bar ab
+dock bar compare
 wait 800
 dump h11_ir_compare
-dock bar ab
+dock bar compare
 wait 800
 dump h12_ir_back
 irclear
 wait 800
 dump h13_kemper_again
 # an IR chosen while comparing: the compare ends, the cabinet goes off
-chain act type 2
+chain act type 58
 wait 800
 dump h14a_before
-dock bar ab
+dock bar compare
 wait 500
 dump h14b_comparing
 irload 0
