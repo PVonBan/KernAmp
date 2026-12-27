@@ -20,6 +20,14 @@ dump h02_factory_after_cabs
 # --- 2: an IR in use stays the only cabinet through an A/B compare (cab.switch 0 while ir.active is set)
 irfolder @SCRATCH@/IR
 wait 500
+irclear
+wait 500
+# A/B needs an edit to compare: a new effect type in slot A
+dock tab chain
+wait 500
+chain select A
+chain act type 1
+wait 800
 irload 0
 wait 1200
 dump h10_ir
@@ -33,13 +41,12 @@ irclear
 wait 800
 dump h13_kemper_again
 # an IR chosen while comparing: the compare ends, the cabinet goes off
-dock tab chain
-wait 500
-chain select A
-chain act type 1
+chain act type 2
 wait 800
+dump h14a_before
 dock bar ab
 wait 500
+dump h14b_comparing
 irload 0
 wait 1200
 dump h14_ir_during_compare
